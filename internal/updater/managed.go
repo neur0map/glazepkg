@@ -94,7 +94,10 @@ func managedByPackageDB(path string) Install {
 		if _, err := exec.LookPath(p.bin); err != nil {
 			continue
 		}
-		out, err := exec.Command(p.bin, append(p.args, path)...).Output()
+		// The owner parsers match English output, so force the C locale.
+		cmd := exec.Command(p.bin, append(p.args, path)...)
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		out, err := cmd.Output()
 		if err != nil {
 			return Install{}
 		}
