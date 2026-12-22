@@ -299,14 +299,18 @@ func (m *Model) handleBatchProgress(msg batchProgressMsg) (tea.Model, tea.Cmd) {
 	m.batchPassword = ""
 
 	var succeeded []string
+	var done []model.Package
 	failed := make(map[string]string)
-	for _, entry := range m.batchLog {
+	for i, entry := range m.batchLog {
 		if entry.status == "done" {
 			succeeded = append(succeeded, entry.name)
+			done = append(done, m.batchOps[i].pkg)
 		} else {
 			failed[entry.name] = entry.err
 		}
 	}
+
+	recordHistory(time.Now().UnixNano(), m.batchOpLabel, done...)
 
 	m.multiSelect = false
 	m.selections = nil

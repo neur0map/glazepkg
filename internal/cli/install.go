@@ -174,7 +174,7 @@ func resolvePlan(name, ver string, filtered []manager.Manager, prefer []string, 
 			if pi != pj {
 				return pi < pj
 			}
-			return preferRank(cands[i].mgr.Name(), defaultPreference) < preferRank(cands[j].mgr.Name(), defaultPreference)
+			return manager.PreferRank(cands[i].mgr.Name()) < manager.PreferRank(cands[j].mgr.Name())
 		})
 		if len(prefer) > 0 && preferRank(cands[0].mgr.Name(), prefer) < len(prefer) {
 			fmt.Fprintf(stderr, "%s: using %s (preferred)\n", name, cands[0].mgr.Name())
@@ -205,19 +205,6 @@ func preferRank(src model.Source, prefer []string) int {
 		}
 	}
 	return len(prefer)
-}
-
-// defaultPreference orders managers when a name lives in several and the user
-// hasn't set their own preference: the OS/system managers resolve ahead of the
-// language ecosystems, since a bare `gpk install ffmpeg` almost always means the
-// system package, not a same-named library on PyPI or npm.
-var defaultPreference = []string{
-	"pacman", "aur", "apt", "dnf", "xbps", "apk", "portage", "guix", "nix",
-	"brew", "brew-cask", "flatpak", "snap", "macports", "pkgsrc", "pkg", "mas",
-	"scoop", "chocolatey", "winget", "am",
-	"go", "cargo", "npm", "pnpm", "bun", "pip", "pipx", "uv", "gem", "composer",
-	"conda", "luarocks", "opam", "nuget", "dotnet-tool", "maven", "powershell",
-	"mise", "aqua", "bin", "gvm", "quicklisp",
 }
 
 func buildPlan(c candidate, ver string, stderr io.Writer) (installPlan, int, bool) {
@@ -262,7 +249,7 @@ func findInstallCandidates(name string, filtered []manager.Manager) ([]candidate
 		go func(s manager.Searcher, from model.Source) {
 			defer wg.Done()
 			pkgs, err := s.Search(name)
-			ch <- res{from: from, pkgs: pkgs, err: err}
+			ch <- res{from: from, pkgs: pkgs, err: realSearchError(err)}
 		}(s, m.Name())
 	}
 	go func() { wg.Wait(); close(ch) }()

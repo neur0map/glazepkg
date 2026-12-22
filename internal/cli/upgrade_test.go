@@ -8,6 +8,7 @@ import (
 
 	"github.com/neur0map/glazepkg/internal/manager"
 	"github.com/neur0map/glazepkg/internal/model"
+	"github.com/neur0map/glazepkg/internal/snapshot"
 )
 
 func upgradeFakeMgrs() []manager.Manager {
@@ -67,6 +68,14 @@ func TestUpgradeAllExecutes(t *testing.T) {
 	}
 	if len(ran) == 0 {
 		t.Error("expected the bulk upgrade command to be built and run")
+	}
+	h := snapshot.LoadHistory()
+	if len(h) != 1 || h[0].Op != snapshot.OpUpgrade || h[0].Source != model.SourcePacman {
+		t.Errorf("history = %+v, want the bulk upgrade", h)
+	}
+	// Undo must refuse, not reach for an older action.
+	if code := Dispatch([]string{"undo", "--yes"}, []manager.Manager{bulk}, "test", &out, &errOut, nil); code != ExitErr {
+		t.Errorf("undo of a bulk upgrade: exit %d, want %d", code, ExitErr)
 	}
 }
 

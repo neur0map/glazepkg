@@ -855,6 +855,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.upgradeNotifMsg = fmt.Sprintf("%s %s successfully", msg.pkg.Name, pastTense(op))
 			m.upgradeNotifErr = false
+			recordHistory(time.Now().UnixNano(), op, msg.pkg)
 			if msg.pkg.Description != "" {
 				m.descCache.Set(msg.pkg.Key(), msg.pkg.Description)
 			}
@@ -884,6 +885,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.removeNotifMsg = fmt.Sprintf("remove failed: %s", errMsg)
 			m.removeNotifErr = true
 		} else {
+			recordHistory(time.Now().UnixNano(), "remove", msg.pkg)
 			m.removeNotifMsg = fmt.Sprintf("%s removed successfully", msg.pkg.Name)
 			m.removeNotifErr = false
 			if m.view == viewDetail && m.detailPkg.Key() == msg.pkg.Key() {
@@ -1907,6 +1909,28 @@ func (m *Model) executePendingUpgrade() tea.Cmd {
 		return nil
 	}
 	return m.startUpgrade(req)
+}
+
+// recordHistory logs what the TUI did, so `gpk history` shows it and
+// `gpk undo` takes back this and not an older command.
+func recordHistory(group int64, op string, pkgs ...model.Package) {
+	hop := snapshot.OpUpgrade
+	switch op {
+	case "install":
+		hop = snapshot.OpInstall
+	case "remove":
+		hop = snapshot.OpRemove
+	}
+	items := make([]snapshot.HistoryItem, len(pkgs))
+	for i, p := range pkgs {
+		items[i] = snapshot.HistoryItem{Group: group, Time: time.Now(), Op: hop, Source: p.Source, Name: p.Name}
+		if hop == snapshot.OpUpgrade {
+			items[i].PrevVersion, items[i].Version = p.Version, p.LatestVersion
+		} else {
+			items[i].Version = p.Version
+		}
+	}
+	_ = snapshot.AppendHistory(items...)
 }
 
 // startUpgrade marks an upgrade in flight and runs it.

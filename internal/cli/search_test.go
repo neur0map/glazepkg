@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -146,5 +147,49 @@ func TestSearchBottomUpFlagAndConfig(t *testing.T) {
 	}
 	if bottomUpOrder(run("foo", "--topdown")) {
 		t.Error("--topdown should override the config")
+	}
+}
+
+// A registry full of look-alikes must not bury what the system offers.
+func TestRankSearchRowsPutsSystemManagersFirst(t *testing.T) {
+	rows := []searchRow{
+		{pkg: model.Package{Name: "ripgrep-aaa", Source: model.SourceNpm}},
+		{pkg: model.Package{Name: "ripgrep", Source: model.SourceNpm}},
+		{pkg: model.Package{Name: "ripgrep-all", Source: model.SourcePacman}},
+		{pkg: model.Package{Name: "ripgrep", Source: model.SourcePacman}},
+	}
+	rankSearchRows(rows, "ripgrep")
+	var got []string
+	for _, r := range rows {
+		got = append(got, r.pkg.Name+"/"+string(r.pkg.Source))
+	}
+	want := "ripgrep/pacman ripgrep/npm ripgrep-all/pacman ripgrep-aaa/npm"
+	if strings.Join(got, " ") != want {
+		t.Errorf("got %v, want %s", got, want)
+	}
+}
+
+// pacman says "nothing found" with exit 1 and no message, which is not a
+// connection problem.
+func TestSearchThatFindsNothingIsNotUnreachable(t *testing.T) {
+	quiet := func(string) ([]model.Package, error) {
+		_, err := exec.Command("sh", "-c", "exit 1").Output()
+		return nil, err
+	}
+	loud := func(string) ([]model.Package, error) {
+		_, err := exec.Command("sh", "-c", "echo 'error: no route to host' >&2; exit 1").Output()
+		return nil, err
+	}
+	for name, c := range map[string]struct {
+		search func(string) ([]model.Package, error)
+		want   int
+	}{"nothing found": {quiet, ExitNegative}, "unreachable": {loud, ExitErr}} {
+		m := &fakeManager{name: model.SourcePacman, available: true, searchFn: c.search}
+		for _, args := range [][]string{{"search", "nope"}, {"install", "nope", "--yes"}} {
+			var out, errOut bytes.Buffer
+			if code := Dispatch(args, []manager.Manager{m}, "test", &out, &errOut, nil); code != c.want {
+				t.Errorf("%s, %v: exit %d, want %d (%s)", name, args, code, c.want, errOut.String())
+			}
+		}
 	}
 }

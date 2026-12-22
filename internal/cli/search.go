@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"os/exec"
 	"sort"
 	"strconv"
 	"strings"
@@ -129,6 +131,19 @@ func runSearch(args []string, mgrs []manager.Manager, version string, stdout, st
 	return executeInstalls(nil, plans, *yesFlag, false, *quietFlag, st, r, stdout, stderr)
 }
 
+// realSearchError drops the error of a manager that ran and found nothing:
+// pacman and others say so with exit 1 and no message.
+func realSearchError(err error) error {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		msg := strings.ToLower(string(bytes.TrimSpace(exit.Stderr)))
+		if msg == "" || strings.HasPrefix(msg, "error: no formulae") {
+			return nil
+		}
+	}
+	return err
+}
+
 // searchManagers queries every available Searcher in parallel and returns one
 // row per source/name match, mapped to the canonical installing manager.
 func searchManagers(filtered []manager.Manager, query string) ([]searchRow, error) {
@@ -148,7 +163,7 @@ func searchManagers(filtered []manager.Manager, query string) ([]searchRow, erro
 		go func(s manager.Searcher, from model.Source) {
 			defer wg.Done()
 			pkgs, err := s.Search(query)
-			ch <- res{pkgs: pkgs, from: from, err: err}
+			ch <- res{pkgs: pkgs, from: from, err: realSearchError(err)}
 		}(s, m.Name())
 	}
 	go func() { wg.Wait(); close(ch) }()
@@ -184,7 +199,8 @@ func searchManagers(filtered []manager.Manager, query string) ([]searchRow, erro
 }
 
 // rankSearchRows orders rows by relevance to query: exact name, then prefix,
-// then substring, then name; same-name ties lead with the system manager.
+// then substring; inside each, the system's managers before the language ones,
+// then name.
 func rankSearchRows(rows []searchRow, query string) {
 	q := strings.ToLower(query)
 	score := func(name string) int {
@@ -205,10 +221,13 @@ func rankSearchRows(rows []searchRow, query string) {
 		if si != sj {
 			return si < sj
 		}
+		if a, b := manager.SystemRank(rows[i].pkg.Source), manager.SystemRank(rows[j].pkg.Source); a != b {
+			return a < b
+		}
 		if rows[i].pkg.Name != rows[j].pkg.Name {
 			return rows[i].pkg.Name < rows[j].pkg.Name
 		}
-		return preferRank(rows[i].pkg.Source, defaultPreference) < preferRank(rows[j].pkg.Source, defaultPreference)
+		return manager.PreferRank(rows[i].pkg.Source) < manager.PreferRank(rows[j].pkg.Source)
 	})
 }
 

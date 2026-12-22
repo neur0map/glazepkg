@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/sahilm/fuzzy"
@@ -18,7 +19,8 @@ type pkgSearchSource struct {
 type matchTier int
 
 const (
-	tierPrefix   matchTier = iota // name has query as a prefix
+	tierExact    matchTier = iota // name is the query
+	tierPrefix                    // name has query as a prefix
 	tierContains                  // name contains query but not as a prefix
 	tierDesc                      // description contains query
 	tierNone                      // no match
@@ -29,6 +31,9 @@ const (
 func classifyMatch(loweredName, loweredDesc, loweredQuery string) matchTier {
 	if loweredQuery == "" {
 		return tierNone
+	}
+	if loweredName == loweredQuery {
+		return tierExact
 	}
 	if strings.HasPrefix(loweredName, loweredQuery) {
 		return tierPrefix
@@ -53,9 +58,10 @@ func (s pkgSearchSource) Len() int {
 
 // rankPackages returns pkgs matching query, ordered by:
 //
-//	tier 1: name has query as a case-insensitive prefix
-//	tier 2: name contains query (case-insensitive), not at start
-//	tier 3: description contains query (case-insensitive)
+//	tier 1: name is the query, in any case
+//	tier 2: name starts with it
+//	tier 3: name contains it
+//	tier 4: description contains it
 //
 // Within each tier, input order is preserved. Packages that match no tier
 // are dropped unless the fuzzy fallback branch matches them (see below).
@@ -66,11 +72,13 @@ func rankPackages(pkgs []model.Package, query string) []model.Package {
 		return pkgs
 	}
 
-	var prefix, contains, desc []model.Package
+	var exact, prefix, contains, desc []model.Package
 	for _, p := range pkgs {
 		n := strings.ToLower(p.Name)
 		d := strings.ToLower(p.Description)
 		switch classifyMatch(n, d, q) {
+		case tierExact:
+			exact = append(exact, p)
 		case tierPrefix:
 			prefix = append(prefix, p)
 		case tierContains:
@@ -80,11 +88,7 @@ func rankPackages(pkgs []model.Package, query string) []model.Package {
 		}
 	}
 
-	if len(prefix)+len(contains)+len(desc) > 0 {
-		out := make([]model.Package, 0, len(prefix)+len(contains)+len(desc))
-		out = append(out, prefix...)
-		out = append(out, contains...)
-		out = append(out, desc...)
+	if out := slices.Concat(exact, prefix, contains, desc); len(out) > 0 {
 		return out
 	}
 
@@ -117,13 +121,15 @@ func rankGroupsByName(groups []searchResultGroup, query string) []searchResultGr
 		return groups
 	}
 
-	var prefix, contains, desc, other []searchResultGroup
+	var exact, prefix, contains, desc, other []searchResultGroup
 	for _, g := range groups {
 		var d string
 		if len(g.entries) > 0 {
 			d = g.entries[0].Description
 		}
 		switch classifyMatch(strings.ToLower(g.name), strings.ToLower(d), q) {
+		case tierExact:
+			exact = append(exact, g)
 		case tierPrefix:
 			prefix = append(prefix, g)
 		case tierContains:
@@ -135,10 +141,5 @@ func rankGroupsByName(groups []searchResultGroup, query string) []searchResultGr
 		}
 	}
 
-	out := make([]searchResultGroup, 0, len(groups))
-	out = append(out, prefix...)
-	out = append(out, contains...)
-	out = append(out, desc...)
-	out = append(out, other...)
-	return out
+	return slices.Concat(exact, prefix, contains, desc, other)
 }

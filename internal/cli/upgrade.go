@@ -270,17 +270,33 @@ func runUpgradeAll(ev *eventRun, filtered []manager.Manager, yes, dryRun, quiet,
 		}
 		return ExitOK
 	}
+	grp := nextGroup()
 	if ev != nil {
 		steps := make([]eventStep, 0, len(rows))
 		for _, row := range rows {
 			steps = append(steps, eventStep{
-				plan:  eventPlanStep{Manager: string(row.mgr.Name())},
-				cmd:   row.cmd,
-				after: func() { invalidateAfterWrite(row.mgr, nil, nil) },
+				plan: eventPlanStep{Manager: string(row.mgr.Name())},
+				cmd:  row.cmd,
+				after: func() {
+					invalidateAfterWrite(row.mgr, nil, nil)
+					recordUpgradeAll(grp, row.mgr)
+				},
 			})
 		}
 		// Like the terminal run, one manager failing doesn't stop the others.
 		return runEventPlan(ev, "upgrade", steps, dryRun, true, stderr)
 	}
+	for i := range rows {
+		rows[i].after = func() { recordUpgradeAll(grp, rows[i].mgr) }
+	}
 	return executeGrouped("Upgrade everything", "upgrade", rows, dryRun, yes, quiet, st, r, stdout, stderr)
+}
+
+// recordUpgradeAll logs a manager's bulk upgrade. It carries no versions, so
+// `gpk undo` says it can't take it back instead of undoing something older.
+func recordUpgradeAll(group int64, m manager.Manager) {
+	_ = snapshot.AppendHistory(snapshot.HistoryItem{
+		Group: group, Time: time.Now(), Op: snapshot.OpUpgrade,
+		Source: m.Name(), Name: "all packages",
+	})
 }

@@ -93,20 +93,27 @@ func (m *Model) mergeSearchResults(pkgs []model.Package) {
 		}
 	}
 
-	sort.Slice(m.searchResults, func(i, j int) bool {
-		return m.searchResults[i].name < m.searchResults[j].name
-	})
-
+	// Each group leads with the manager a bare `gpk install` would pick.
 	for i := range m.searchResults {
 		entries := m.searchResults[i].entries
 		sort.Slice(entries, func(a, b int) bool {
+			if x, y := manager.PreferRank(entries[a].Source), manager.PreferRank(entries[b].Source); x != y {
+				return x < y
+			}
 			return compareVersions(entries[a].Version, entries[b].Version) > 0
 		})
 	}
 
+	sort.Slice(m.searchResults, func(i, j int) bool {
+		a, b := m.searchResults[i], m.searchResults[j]
+		if x, y := manager.SystemRank(a.entries[0].Source), manager.SystemRank(b.entries[0].Source); x != y {
+			return x < y
+		}
+		return a.name < b.name
+	})
+
 	// Reorder groups by tier relevance to the current query. Runs after the
-	// per-group version sort so the description tier classifies against the
-	// highest-version entry.
+	// per-group sort so the description tier reads the leading entry.
 	m.searchResults = rankGroupsByName(m.searchResults, m.searchInput.Value())
 }
 

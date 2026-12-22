@@ -93,7 +93,7 @@ func runVersions(args []string, mgrs []manager.Manager, version string, stdout, 
 	wg.Wait()
 	// System managers first (like the install picker / search), then by name.
 	sort.SliceStable(out, func(i, j int) bool {
-		pi, pj := preferRank(out[i].src, defaultPreference), preferRank(out[j].src, defaultPreference)
+		pi, pj := manager.PreferRank(out[i].src), manager.PreferRank(out[j].src)
 		if pi != pj {
 			return pi < pj
 		}

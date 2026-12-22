@@ -246,6 +246,7 @@ func scanLocalBinaries(home string, claimedRoots []string) []localApp {
 	var cands []binCandidate
 	var systemPaths []string
 	seen := map[string]bool{} // dedup by resolved target across bin dirs
+	toolRoots := languageToolRoots(home)
 	for _, dir := range binDirs(home) {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -260,6 +261,10 @@ func scanLocalBinaries(home string, claimedRoots []string) []localApp {
 
 			// Skip launchers living inside an app already reported via .desktop.
 			if underAnyRoot(real, claimedRoots) || underAnyRoot(path, claimedRoots) {
+				continue
+			}
+			// uv and pipx link native tools (ruff) here too, and remove them.
+			if underAnyRoot(real, toolRoots) {
 				continue
 			}
 			// Native executables only; #! scripts belong to a language manager.
@@ -309,6 +314,26 @@ func scanLocalBinaries(home string, claimedRoots []string) []localApp {
 		apps = append(apps, app)
 	}
 	return apps
+}
+
+// languageToolRoots lists where uv and pipx keep the tools they install.
+func languageToolRoots(home string) []string {
+	data := os.Getenv("XDG_DATA_HOME")
+	if data == "" {
+		data = filepath.Join(home, ".local", "share")
+	}
+	roots := []string{
+		filepath.Join(data, "uv", "tools"),
+		filepath.Join(data, "pipx", "venvs"),
+		filepath.Join(home, ".local", "pipx", "venvs"),
+	}
+	if dir := os.Getenv("UV_TOOL_DIR"); dir != "" {
+		roots = append(roots, dir)
+	}
+	if dir := os.Getenv("PIPX_HOME"); dir != "" {
+		roots = append(roots, filepath.Join(dir, "venvs"))
+	}
+	return roots
 }
 
 func binDirs(home string) []string {

@@ -12,13 +12,13 @@ func TestClassifyMatch(t *testing.T) {
 		name, desc, query string
 		want              matchTier
 	}{
-		{"git", "", "git", tierPrefix},
+		{"git", "", "git", tierExact},
 		{"git-lfs", "", "git", tierPrefix},
 		{"libgit2", "", "git", tierContains},
 		{"openssl", "supports git", "git", tierDesc},
 		{"curl", "http tool", "git", tierNone},
-		{"GIT", "", "git", tierPrefix},
-		{"git", "", "GIT", tierPrefix},
+		{"GIT", "", "git", tierExact},
+		{"git", "", "GIT", tierExact},
 		{"", "", "git", tierNone},
 	}
 	for _, c := range cases {

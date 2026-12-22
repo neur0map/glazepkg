@@ -17,6 +17,7 @@ type groupedCmd struct {
 	mgr    manager.Manager
 	cmd    *exec.Cmd
 	detail []string
+	after  func() // runs once the step succeeded
 }
 
 // executeGrouped renders a themed plan of per-manager commands, prompts unless
@@ -67,6 +68,9 @@ func executeGrouped(title, verb string, rows []groupedCmd, dryRun, yes, quiet bo
 		// Autoremove doesn't know which packages went away, so pass nothing
 		// and let the whole cache drop.
 		invalidateAfterWrite(row.mgr, nil, nil)
+		if row.after != nil {
+			row.after()
+		}
 		if !quiet {
 			fmt.Fprintf(stderr, "%s %s %s\n", st.ok("✓"),
 				st.paint(name, st.pal.White, true), st.dim("· "+humanDuration(took)))

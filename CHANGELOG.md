@@ -16,6 +16,19 @@ follows Keep a Changelog.
 - Borders and columns stay in line when a description is not plain English:
   long text was cut in the middle of a character. Tabs wrap between tabs, and
   rows fit on terminals narrower than 74 columns (#70).
+- dnf5 (Fedora 41 and later): installed packages, search, and removal with
+  unused dependencies work again. A plain `gpk remove` now keeps dependencies
+  under dnf, as `--with-deps` promises.
+- A search or install that finds nothing says so, instead of blaming the
+  connection to pacman.
+- Search lists an exact name first, then the system's managers before the
+  language registries, whose look-alike names used to come between them. In the
+  TUI, installing a name that several managers have picks the system's one, as
+  `gpk install` does.
+- `gpk history` holds `gpk -Syu` and what was done in the TUI, so `gpk undo` no
+  longer reverses an older command in their place.
+- The `local` manager leaves the programs of uv and pipx tools to uv and pipx;
+  `ruff` was listed twice, and removing the second one broke the first.
 - AUR installs and upgrades started in the TUI run in the terminal, so the sudo
   prompt from yay, paru or makepkg is visible and can be answered. A failed run
   stays on screen until Enter (#76).

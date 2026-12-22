@@ -16,9 +16,10 @@ func (d *Dnf) Name() model.Source { return model.SourceDnf }
 func (d *Dnf) Available() bool { return commandExists("dnf") }
 
 func (d *Dnf) Scan() ([]model.Package, error) {
-	// Build set of user-installed packages (excludes auto-installed deps)
+	// Build set of user-installed packages (excludes auto-installed deps).
+	// dnf5 adds no line break of its own to the format, dnf4 adds a second one.
 	userInstalled := make(map[string]bool)
-	if uiOut, err := exec.Command("dnf", "repoquery", "--userinstalled", "--qf", "%{name}").Output(); err == nil {
+	if uiOut, err := exec.Command("dnf", "repoquery", "--userinstalled", "--qf", `%{name}\n`).Output(); err == nil {
 		sc := bufio.NewScanner(strings.NewReader(string(uiOut)))
 		for sc.Scan() {
 			if name := strings.TrimSpace(sc.Text()); name != "" {
@@ -27,7 +28,8 @@ func (d *Dnf) Scan() ([]model.Package, error) {
 		}
 	}
 
-	out, err := exec.Command("dnf", "list", "installed", "--quiet").Output()
+	// Without the dashes, dnf5 looks for a package called "installed".
+	out, err := exec.Command("dnf", "list", "--installed", "--quiet").Output()
 	if err != nil {
 		return nil, err
 	}
@@ -143,16 +145,15 @@ func (d *Dnf) UpgradeCmd(name string) *exec.Cmd {
 }
 
 func (d *Dnf) RemoveCmd(name string) *exec.Cmd {
+	return privilegedCmd("dnf", "remove", "-y", "--noautoremove", name)
+}
+
+// RemoveCmdWithDeps is dnf's own default. dnf5's autoremove takes no names.
+func (d *Dnf) RemoveCmdWithDeps(name string) *exec.Cmd {
 	return privilegedCmd("dnf", "remove", "-y", name)
 }
 
-func (d *Dnf) RemoveCmdWithDeps(name string) *exec.Cmd {
-	return privilegedCmd("dnf", "autoremove", "-y", name)
-}
-
 func (d *Dnf) Search(query string) ([]model.Package, error) {
-	// Run: dnf search query
-	// Output has header lines then "name.arch : description" format
 	out, err := exec.Command("dnf", "search", query).Output()
 	if err != nil {
 		// dnf search returns exit 1 when no results
@@ -160,19 +161,27 @@ func (d *Dnf) Search(query string) ([]model.Package, error) {
 			return nil, nil
 		}
 	}
+	return ParseDnfSearch(string(out)), nil
+}
+
+// ParseDnfSearch reads "name.arch : summary" (dnf4) and " name.arch<tab>summary"
+// (dnf5) lines, which stand between headers.
+func ParseDnfSearch(out string) []model.Package {
 	var pkgs []model.Package
-	scanner := bufio.NewScanner(strings.NewReader(string(out)))
+	scanner := bufio.NewScanner(strings.NewReader(out))
 	for scanner.Scan() {
 		line := scanner.Text()
-		if strings.HasPrefix(line, "=") || strings.HasPrefix(line, "Last metadata") || line == "" {
+		if strings.HasPrefix(line, "=") || strings.HasPrefix(line, "Last metadata") {
 			continue
 		}
-		parts := strings.SplitN(line, " : ", 2)
-		if len(parts) < 2 {
+		nameArch, desc, ok := strings.Cut(line, "\t")
+		if !ok {
+			nameArch, desc, ok = strings.Cut(line, " : ")
+		}
+		if !ok {
 			continue
 		}
-		nameArch := strings.TrimSpace(parts[0])
-		desc := strings.TrimSpace(parts[1])
+		nameArch, desc = strings.TrimSpace(nameArch), strings.TrimSpace(desc)
 		// Strip .arch suffix (e.g., "curl.x86_64" -> "curl")
 		if idx := strings.LastIndex(nameArch, "."); idx > 0 {
 			nameArch = nameArch[:idx]
@@ -183,7 +192,7 @@ func (d *Dnf) Search(query string) ([]model.Package, error) {
 			Description: desc,
 		})
 	}
-	return pkgs, nil
+	return pkgs
 }
 
 func (d *Dnf) InstallCmd(name string) *exec.Cmd {
@@ -198,10 +207,6 @@ func (d *Dnf) UpgradeCmdYes(name string) *exec.Cmd {
 	return privilegedCmd("dnf", "upgrade", "-y", name)
 }
 
-func (d *Dnf) RemoveCmdYes(name string) *exec.Cmd {
-	return privilegedCmd("dnf", "remove", "-y", name)
-}
+func (d *Dnf) RemoveCmdYes(name string) *exec.Cmd { return d.RemoveCmd(name) }
 
-func (d *Dnf) RemoveCmdWithDepsYes(name string) *exec.Cmd {
-	return privilegedCmd("dnf", "autoremove", "-y", name)
-}
+func (d *Dnf) RemoveCmdWithDepsYes(name string) *exec.Cmd { return d.RemoveCmdWithDeps(name) }
