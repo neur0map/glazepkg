@@ -31,8 +31,13 @@ func terminalCmd(ctx context.Context, args []string) *exec.Cmd {
 }
 
 // runOnTerminal hands the terminal to cmd and takes it back when it ends.
-func runOnTerminal(ctx context.Context, cmd *exec.Cmd, done func(error) tea.Msg) tea.Cmd {
+// Bubble Tea turns the mouse off for cmd and leaves it off, so ask for it again.
+func (m *Model) runOnTerminal(ctx context.Context, cmd *exec.Cmd, done func(error) tea.Msg) tea.Cmd {
 	c := terminalCmd(ctx, cmd.Args)
 	c.Dir, c.Env = cmd.Dir, cmd.Env
-	return tea.ExecProcess(c, done)
+	run := tea.ExecProcess(c, done)
+	if mouse := m.enableMouse(); mouse != nil {
+		return tea.Sequence(run, mouse)
+	}
+	return run
 }

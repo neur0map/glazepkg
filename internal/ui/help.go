@@ -37,6 +37,8 @@ func helpBody() string {
 		{"d", "Diff against last snapshot"},
 		{"e", "Export packages"},
 		{"t", "Switch theme"},
+		{"Click", "Select; click again to open"},
+		{"Wheel", "Scroll"},
 		{"?/h", "Toggle this help"},
 		{"q", "Quit"},
 	}

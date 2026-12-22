@@ -148,6 +148,8 @@ gpk --help       Show keybind reference
 
 Just run `gpk` — navigate with `j`/`k`, switch managers with `Tab`, search with `/`, press `s` to snapshot, `d` to diff, `e` to export. Press `?` for the full keybind reference.
 
+The mouse works too: scroll with the wheel, click a tab, a row or a key hint, and click a row again to open it.
+
 ## Command line
 
 gpk isn't only the dashboard. Every action has a typed command, and the
@@ -195,6 +197,9 @@ bottom_up = true   # best match printed last, right above your prompt
 
 [managers]
 skip = ["pnpm"]    # leave these alone; see "One manager keeps failing" below
+
+[appearance]
+mouse = false      # give clicks back to the terminal, to select text without Shift
 ```
 
 Miss yay's bottom-up search order? Pass `--bottomup` to `search` (or `-Ss`),

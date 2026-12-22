@@ -241,13 +241,13 @@ func (m *Model) executeBatch() tea.Cmd {
 	m.upgradingPkgName = ordered[0].pkg.Name
 	m.upgradeNotifMsg = fmt.Sprintf("%s %s (1/%d)...", gerund(batch.op), ordered[0].pkg.Name, len(ordered))
 
-	return tea.Batch(m.spinner.Tick, runBatchOp(ctx, ordered, 0, password, batch.op))
+	return tea.Batch(m.spinner.Tick, m.runBatchOp(ctx, ordered, 0, password, batch.op))
 }
 
-func runBatchOp(ctx context.Context, ops []batchOp, idx int, password, op string) tea.Cmd {
+func (m *Model) runBatchOp(ctx context.Context, ops []batchOp, idx int, password, op string) tea.Cmd {
 	o := ops[idx]
 	if asksOnTerminal(o.pkg.Source, o.cmd) {
-		return runOnTerminal(ctx, o.cmd, func(err error) tea.Msg {
+		return m.runOnTerminal(ctx, o.cmd, func(err error) tea.Msg {
 			if err != nil {
 				return batchProgressMsg{name: o.pkg.Name, status: "failed", err: err.Error()}
 			}
@@ -288,7 +288,7 @@ func (m *Model) handleBatchProgress(msg batchProgressMsg) (tea.Model, tea.Cmd) {
 		m.batchCurrentPkg = next.pkg.Name
 		m.upgradingPkgName = next.pkg.Name
 		m.upgradeNotifMsg = fmt.Sprintf("%s %s (%d/%d)...", gerund(m.batchOpLabel), next.pkg.Name, completed+1, total)
-		return m, runBatchOp(m.batchCtx, m.batchOps, completed, m.batchPassword, m.batchOpLabel)
+		return m, m.runBatchOp(m.batchCtx, m.batchOps, completed, m.batchPassword, m.batchOpLabel)
 	}
 
 	// All done

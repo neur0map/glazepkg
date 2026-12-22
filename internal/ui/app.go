@@ -265,6 +265,7 @@ type Model struct {
 	// Overlays
 	exportCursor     int
 	depsCursor       int
+	depsScroll       int
 	pkgHelpLines     []string
 	pkgHelpScroll    int
 	pkgHelpIsMan     bool
@@ -295,6 +296,7 @@ type Model struct {
 	searchPending   int
 	searchResults   []searchResultGroup
 	searchCursor    int
+	searchScroll    int
 	showPreRelease  bool
 	installInFlight bool
 	installCancel   context.CancelFunc
@@ -416,7 +418,7 @@ func NewModel(version string) Model {
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.spinner.Tick, loadOrScan, checkForUpdate(m.version), titleTick())
+	return tea.Batch(m.spinner.Tick, loadOrScan, checkForUpdate(m.version), titleTick(), m.enableMouse())
 }
 
 func checkForUpdate(currentVersion string) tea.Cmd {
@@ -796,6 +798,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 		return m.handleKey(msg)
+
+	case tea.MouseMsg:
+		return m.handleMouse(msg)
 
 	case spinner.TickMsg:
 		if m.scanning || m.loadingDescs || m.loadingUpdates || m.loadingDeps || m.upgradeInFlight || m.removeInFlight || m.searchActive {
@@ -1302,24 +1307,13 @@ func (m *Model) handleListKey(key string) (tea.Model, tea.Cmd) {
 	case "?", "h":
 		return m, m.openModal(ModalHelp)
 	case "tab":
-		if len(m.tabs) == 0 {
-			return m, nil
+		if len(m.tabs) > 0 {
+			m.selectTab((m.activeTab + 1) % len(m.tabs))
 		}
-		m.activeTab = (m.activeTab + 1) % len(m.tabs)
-		m.cursor = 0
-		m.scroll = 0
-		m.applyFilter()
 	case "shift+tab":
-		if len(m.tabs) == 0 {
-			return m, nil
+		if len(m.tabs) > 0 {
+			m.selectTab((m.activeTab + len(m.tabs) - 1) % len(m.tabs))
 		}
-		m.activeTab--
-		if m.activeTab < 0 {
-			m.activeTab = len(m.tabs) - 1
-		}
-		m.cursor = 0
-		m.scroll = 0
-		m.applyFilter()
 	case "j", "down":
 		if m.cursor < len(m.filteredPkgs)-1 {
 			m.cursor++
@@ -1420,6 +1414,13 @@ func (m *Model) handleListKey(key string) (tea.Model, tea.Cmd) {
 		return m, m.openQueue()
 	}
 	return m, nil
+}
+
+func (m *Model) selectTab(i int) {
+	m.activeTab = i
+	m.cursor = 0
+	m.scroll = 0
+	m.applyFilter()
 }
 
 func (m Model) selectedPackage() (model.Package, bool) {
@@ -1825,7 +1826,7 @@ func (m *Model) runUpgradeRequest(req upgradeRequest) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.upgradeCancel = cancel
 	if asksOnTerminal(req.pkg.Source, req.cmd) {
-		return runOnTerminal(ctx, req.cmd, func(err error) tea.Msg {
+		return m.runOnTerminal(ctx, req.cmd, func(err error) tea.Msg {
 			cancel()
 			return upgradeResultMsg{pkg: req.pkg, err: err, opLabel: req.opLabel}
 		})

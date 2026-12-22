@@ -275,6 +275,7 @@ func (m *Model) closeModal() tea.Cmd {
 // and the password buffer. Does NOT perform close-reason-dependent actions.
 func (m *Model) resetTransientModalState() {
 	m.depsCursor = 0
+	m.depsScroll = 0
 	m.pkgHelpScroll = 0
 	m.exportCursor = 0
 	m.confirmFocus = 0
@@ -316,6 +317,12 @@ func (m *Model) renderModal(base string) string {
 	if m.modal == ModalNone {
 		return base
 	}
+	clipped := clipModalByAnim(m.modalBox(), m.modalAnim)
+	return Overlay(base, clipped, m.width, m.height)
+}
+
+// modalBox returns the current modal, framed and at full size.
+func (m *Model) modalBox() string {
 	var opts ModalFrameOpts
 	switch m.modal {
 	case ModalHelp:
@@ -337,9 +344,7 @@ func (m *Model) renderModal(base string) string {
 	case ModalQueue:
 		opts = renderQueueModalBody(m)
 	}
-	box := ModalFrame(opts)
-	clipped := clipModalByAnim(box, m.modalAnim)
-	return Overlay(base, clipped, m.width, m.height)
+	return ModalFrame(opts)
 }
 
 // --- Per-modal stubs (filled in during per-modal migration tasks). ---

@@ -332,12 +332,19 @@ func formatListShort(items []string) string {
 	return fmt.Sprintf("%s  +%d more", strings.Join(items[:3], ", "), len(items)-3)
 }
 
+// depsWindow returns the range of dependencies on screen.
+func (m *Model) depsWindow() (start, end int) {
+	total := len(m.detailPkg.DependsOn) + len(m.detailPkg.RequiredBy)
+	height := max(m.height-12, 5)
+	start = keepVisible(m.depsScroll, m.depsCursor, height)
+	return start, min(start+height, total)
+}
+
 // depsBody returns the scrollable body content for the dependencies modal.
 // Pure content — the modal frame owns the title and outer border.
 func depsBody(m *Model) string {
 	pkg := m.detailPkg
 	cursor := m.depsCursor
-	height := m.height
 
 	var b strings.Builder
 
@@ -350,24 +357,7 @@ func depsBody(m *Model) string {
 		return b.String()
 	}
 
-	maxVisible := height - 12
-	if maxVisible < 5 {
-		maxVisible = 5
-	}
-	if maxVisible > total {
-		maxVisible = total
-	}
-
-	// Adjust scroll window
-	start := 0
-	if cursor >= maxVisible {
-		start = cursor - maxVisible + 1
-	}
-	end := start + maxVisible
-	if end > total {
-		end = total
-		start = max(0, end-maxVisible)
-	}
+	start, end := m.depsWindow()
 
 	// Render "Depends on" section
 	if hasDeps {

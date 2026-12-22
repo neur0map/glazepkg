@@ -19,6 +19,7 @@ func (m *Model) enterSearchView() tea.Cmd {
 	m.searchInput.Focus()
 	m.searchResults = nil
 	m.searchCursor = 0
+	m.searchScroll = 0
 	m.searchActive = false
 	m.searchPending = 0
 	return textinput.Blink
@@ -33,6 +34,7 @@ func (m *Model) executeSearch() tea.Cmd {
 	m.searchActive = true
 	m.searchResults = nil
 	m.searchCursor = 0
+	m.searchScroll = 0
 	m.searchInput.Blur()
 	m.searchPending = 0
 
@@ -280,8 +282,20 @@ func (m *Model) installFromSearch() tea.Cmd {
 	return m.openModal(ModalConfirmUpgrade)
 }
 
+// searchWindow returns the first visible result row and how many fit.
+func (m Model) searchWindow() (start, height int) {
+	height = max(m.height-14, 5)
+	return keepVisible(m.searchScroll, m.searchCursor, height), height
+}
+
+// keepVisible moves a window of height rows, starting at scroll, just far
+// enough to show cursor.
+func keepVisible(scroll, cursor, height int) int {
+	return max(min(scroll, cursor), cursor-height+1, 0)
+}
+
 func (m Model) renderSearchView() string {
-	w, h := m.width, m.height
+	w := m.width
 
 	// Match detail.go's outer-panel sizing: border(2) + padding(4) = 6 cols of
 	// chrome, so the inner content area is outerMaxW - 6.
@@ -336,14 +350,7 @@ func (m Model) renderSearchView() string {
 		installed[p.Name+":"+string(p.Source)] = true
 	}
 
-	listHeight := h - 14
-	if listHeight < 5 {
-		listHeight = 5
-	}
-	start := 0
-	if m.searchCursor >= listHeight {
-		start = m.searchCursor - listHeight + 1
-	}
+	start, listHeight := m.searchWindow()
 
 	row := 0
 	for _, g := range m.searchResults {

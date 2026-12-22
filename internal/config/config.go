@@ -27,6 +27,9 @@ type ManagersConfig struct {
 
 type AppearanceConfig struct {
 	Theme string `toml:"theme"`
+	// Mouse lets the TUI take clicks and the wheel. While it does, selecting
+	// text needs Shift (Option on macOS), so it can be turned off.
+	Mouse bool `toml:"mouse"`
 }
 
 // InstallConfig holds install-time preferences. Prefer lists manager names in
@@ -66,6 +69,7 @@ func Load() Config {
 	cfg := Config{
 		Appearance: AppearanceConfig{
 			Theme: "tokyo-night",
+			Mouse: true,
 		},
 	}
 	data, err := os.ReadFile(configPath())

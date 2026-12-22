@@ -5,7 +5,17 @@ follows Keep a Changelog.
 
 ## Unreleased
 
+### Added
+- The TUI takes the mouse: the wheel scrolls, a click chooses a tab, a row, a
+  Yes/No button or any key hint at the bottom, and a second click opens what is
+  chosen. A click outside a window closes it. To select text while gpk runs,
+  hold Shift (Option on macOS), or set `mouse = false` under `[appearance]`
+  (#71).
+
 ### Fixed
+- Borders and columns stay in line when a description is not plain English:
+  long text was cut in the middle of a character. Tabs wrap between tabs, and
+  rows fit on terminals narrower than 74 columns (#70).
 - AUR installs and upgrades started in the TUI run in the terminal, so the sudo
   prompt from yay, paru or makepkg is visible and can be answered. A failed run
   stays on screen until Enter (#76).
