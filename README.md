@@ -286,6 +286,10 @@ gpk drops cleanly behind a GUI or script.
 human `size`) for pacman, aur, flatpak, dnf and xbps, read in one batched query
 per manager and cached with the scan.
 
+`gpk search --json` and `gpk info --json` add a package's `homepage` where it is
+known, its source repository first, so a front end can show a README or a picture.
+A search also lists managers that gave no answer in `unreachable`, next to `data`.
+
 `gpk apps --json` lists what an app launcher shows: one row per launchable
 desktop entry (yours, the system's and flatpak exports), joined to the package
 that installed it:

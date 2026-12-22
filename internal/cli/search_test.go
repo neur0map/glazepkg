@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"os/exec"
 	"strings"
 	"testing"
@@ -191,5 +192,26 @@ func TestSearchThatFindsNothingIsNotUnreachable(t *testing.T) {
 				t.Errorf("%s, %v: exit %d, want %d (%s)", name, args, code, c.want, errOut.String())
 			}
 		}
+	}
+}
+
+func TestSearchJSONNamesManagersThatGaveNoAnswer(t *testing.T) {
+	ok := &fakeManager{name: model.SourcePacman, available: true, searchFn: func(string) ([]model.Package, error) {
+		return []model.Package{{Name: "bat", Source: model.SourcePacman, Homepage: "https://github.com/sharkdp/bat"}}, nil
+	}}
+	down := &fakeManager{name: model.SourceDnf, available: true, searchFn: func(string) ([]model.Package, error) {
+		return nil, errors.New("mirror is down")
+	}}
+	var out, errOut bytes.Buffer
+	if code := Dispatch([]string{"search", "bat", "--json"}, []manager.Manager{ok, down}, "test", &out, &errOut, nil); code != ExitOK {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	for _, want := range []string{`"unreachable":["dnf"]`, `"homepage":"https://github.com/sharkdp/bat"`} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("%s is not in %s", want, out.String())
+		}
+	}
+	if errOut.Len() > 0 { // callers read both streams together
+		t.Errorf("stderr = %q", errOut.String())
 	}
 }

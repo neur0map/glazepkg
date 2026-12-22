@@ -71,6 +71,9 @@ type Package struct {
 	// name its search shows (a flatpak app id); empty otherwise. Runtime only.
 	ID        string `json:"-"`
 	SizeBytes int64  `json:"size_bytes,omitempty"`
+	// Homepage is the project's page, its source repository when known.
+	// Runtime only.
+	Homepage string `json:"-"`
 }
 
 // Key returns a unique identifier for this package across all managers.

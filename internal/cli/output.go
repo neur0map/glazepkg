@@ -17,15 +17,19 @@ type envelope struct {
 	GpkVersion string      `json:"gpk_version"`
 	Schema     int         `json:"schema"`
 	Data       interface{} `json:"data"`
+	// Unreachable names managers that gave no answer, so an empty or short
+	// result is not mistaken for "no such package".
+	Unreachable []string `json:"unreachable,omitempty"`
 }
 
 // writeEnvelope serializes the envelope to w and appends a trailing newline.
 // Always uses compact (non-indented) JSON.
-func writeEnvelope(w io.Writer, version string, data interface{}) error {
+func writeEnvelope(w io.Writer, version string, data interface{}, unreachable ...string) error {
 	env := envelope{
-		GpkVersion: version,
-		Schema:     SchemaVersion,
-		Data:       data,
+		GpkVersion:  version,
+		Schema:      SchemaVersion,
+		Data:        data,
+		Unreachable: unreachable,
 	}
 	enc := json.NewEncoder(w)
 	return enc.Encode(env)
@@ -45,6 +49,7 @@ type cliPackage struct {
 	Size          string       `json:"size,omitempty"`
 	SizeBytes     int64        `json:"size_bytes,omitempty"`
 	Repository    string       `json:"repository,omitempty"`
+	Homepage      string       `json:"homepage,omitempty"`
 	DependsOn     []string     `json:"depends_on,omitempty"`
 	RequiredBy    []string     `json:"required_by,omitempty"`
 	InstalledAt   time.Time    `json:"installed_at"`
@@ -62,6 +67,7 @@ func toCLIPackage(p model.Package) cliPackage {
 		Size:          p.Size,
 		SizeBytes:     p.SizeBytes,
 		Repository:    p.Repository,
+		Homepage:      p.Homepage,
 		DependsOn:     p.DependsOn,
 		RequiredBy:    p.RequiredBy,
 		InstalledAt:   p.InstalledAt,

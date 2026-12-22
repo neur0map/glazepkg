@@ -203,6 +203,7 @@ func (a *AUR) Search(query string) ([]model.Package, error) {
 			Name        string `json:"Name"`
 			Version     string `json:"Version"`
 			Description string `json:"Description"`
+			URL         string `json:"URL"`
 		} `json:"results"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
@@ -215,6 +216,7 @@ func (a *AUR) Search(query string) ([]model.Package, error) {
 			Version:     r.Version,
 			Description: r.Description,
 			Source:      model.SourceAUR,
+			Homepage:    projectPage(r.URL),
 		})
 	}
 	return pkgs, nil

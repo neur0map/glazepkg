@@ -5,6 +5,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -65,7 +67,7 @@ func runSearch(args []string, mgrs []manager.Manager, version string, stdout, st
 		return ExitErr
 	}
 
-	rows, searchErr := searchManagers(filtered, query)
+	rows, failed := searchManagers(filtered, query)
 	rankSearchRows(rows, query)
 	markInstalledRows(rows)
 	if *limitFlag > 0 && len(rows) > *limitFlag {
@@ -73,8 +75,8 @@ func runSearch(args []string, mgrs []manager.Manager, version string, stdout, st
 	}
 
 	if len(rows) == 0 {
-		if searchErr != nil {
-			fmt.Fprintf(stderr, "error: couldn't reach %s (check your connection)\n", searchErr)
+		if len(failed) > 0 {
+			fmt.Fprintf(stderr, "error: couldn't reach %s (check your connection)\n", strings.Join(slices.Collect(maps.Values(failed)), "; "))
 			return ExitErr
 		}
 		fmt.Fprintf(stderr, "no packages found for %q\n", query)
@@ -85,12 +87,17 @@ func runSearch(args []string, mgrs []manager.Manager, version string, stdout, st
 	}
 
 	if *jsonFlag {
+		pkgs := make([]*model.Package, len(rows))
+		for i := range rows {
+			pkgs[i] = &rows[i].pkg
+		}
+		manager.FillHomepages(filtered, pkgs, true)
 		out := make([]cliPackage, len(rows))
 		for i, r := range rows {
 			out[i] = toCLIPackage(r.pkg)
 			out[i].Installed = r.installed
 		}
-		if err := writeEnvelope(stdout, version, out); err != nil {
+		if err := writeEnvelope(stdout, version, out, slices.Sorted(maps.Keys(failed))...); err != nil {
 			fmt.Fprintf(stderr, "error: encoding JSON: %v\n", err)
 			return ExitErr
 		}
@@ -100,6 +107,9 @@ func runSearch(args []string, mgrs []manager.Manager, version string, stdout, st
 	st := newStyler()
 	bottomUp := (config.Load().Search.BottomUp || *bottomUpFlag) && !*topDownFlag
 	writeSearchHuman(stdout, query, rows, st, bottomUp)
+	if len(failed) > 0 && !*quietFlag {
+		fmt.Fprintln(stderr, st.warn("no answer from "+strings.Join(slices.Sorted(maps.Keys(failed)), ", ")))
+	}
 
 	if !*installFlag {
 		return ExitOK
@@ -130,8 +140,9 @@ func runSearch(args []string, mgrs []manager.Manager, version string, stdout, st
 }
 
 // searchManagers queries every available Searcher in parallel and returns one
-// row per source/name match, mapped to the canonical installing manager.
-func searchManagers(filtered []manager.Manager, query string) ([]searchRow, error) {
+// row per source/name match, mapped to the canonical installing manager, and
+// what went wrong per manager that gave no answer.
+func searchManagers(filtered []manager.Manager, query string) ([]searchRow, map[string]string) {
 	type res struct {
 		pkgs []model.Package
 		from model.Source
@@ -155,10 +166,10 @@ func searchManagers(filtered []manager.Manager, query string) ([]searchRow, erro
 
 	seen := make(map[string]bool)
 	var rows []searchRow
-	var searchErr error
+	failed := map[string]string{}
 	for r := range ch {
-		if r.err != nil && searchErr == nil {
-			searchErr = fmt.Errorf("%s: %w", r.from, r.err)
+		if r.err != nil {
+			failed[string(r.from)] = fmt.Sprintf("%s: %v", r.from, r.err)
 		}
 		for _, p := range r.pkgs {
 			src := p.Source
@@ -180,7 +191,7 @@ func searchManagers(filtered []manager.Manager, query string) ([]searchRow, erro
 			rows = append(rows, searchRow{pkg: p, mgr: canonical, installed: p.Installed})
 		}
 	}
-	return rows, searchErr
+	return rows, failed
 }
 
 // rankSearchRows orders rows by relevance to query: exact name, then prefix,

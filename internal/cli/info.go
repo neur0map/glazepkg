@@ -69,6 +69,7 @@ func runInfo(args []string, mgrs []manager.Manager, version string, stdout, stde
 
 	if found != nil {
 		enrichInfo(found, filtered)
+		manager.FillHomepages(filtered, []*model.Package{found}, false)
 		if *jsonFlag {
 			if err := writeEnvelope(stdout, version, toCLIPackage(*found)); err != nil {
 				fmt.Fprintf(stderr, "error: encoding JSON: %v\n", err)
@@ -94,6 +95,12 @@ func runInfo(args []string, mgrs []manager.Manager, version string, stdout, stde
 		}
 		return ExitNegative
 	}
+
+	pages := make([]*model.Package, len(cands))
+	for i := range cands {
+		pages[i] = &cands[i].pkg
+	}
+	manager.FillHomepages(filtered, pages, false)
 
 	if *jsonFlag {
 		if err := writeEnvelope(stdout, version, toCLIPackage(cands[0].pkg)); err != nil {
@@ -126,6 +133,7 @@ func writeInfoHuman(w io.Writer, p model.Package, installed bool, st *styler) {
 	field("Description", p.Description)
 	field("Size", p.Size)
 	field("Repository", p.Repository)
+	field("Homepage", p.Homepage)
 	if p.LatestVersion != "" && p.LatestVersion != p.Version {
 		field("Latest", st.warn(p.LatestVersion))
 	}

@@ -11,6 +11,9 @@ follows Keep a Changelog.
   chosen. A click outside a window closes it. To select text while gpk runs,
   hold Shift (Option on macOS), or set `mouse = false` under `[appearance]`
   (#71).
+- `gpk info` shows a package's home page, its source repository when known.
+  `search --json` and `info --json` carry it as `homepage`, and a search names
+  managers that gave no answer in `unreachable`.
 
 ### Changed
 - gpk calls itself what it is: one front end for the package managers you already

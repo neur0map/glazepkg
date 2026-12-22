@@ -134,6 +134,10 @@ func (n *Npm) Search(query string) ([]model.Package, error) {
 		Name        string `json:"name"`
 		Version     string `json:"version"`
 		Description string `json:"description"`
+		Links       struct {
+			Repository string `json:"repository"`
+			Homepage   string `json:"homepage"`
+		} `json:"links"`
 	}
 	if err := json.Unmarshal(out, &results); err != nil {
 		return nil, err
@@ -145,6 +149,7 @@ func (n *Npm) Search(query string) ([]model.Package, error) {
 			Version:     r.Version,
 			Source:      model.SourceNpm,
 			Description: r.Description,
+			Homepage:    projectPage(r.Links.Repository, r.Links.Homepage),
 		})
 	}
 	return pkgs, nil
