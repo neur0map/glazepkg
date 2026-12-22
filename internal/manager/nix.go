@@ -46,25 +46,47 @@ func (n *Nix) Scan() ([]model.Package, error) {
 	return pkgs, nil
 }
 
+// nixCommand runs the new nix CLI, which most systems still keep behind a flag.
+func nixCommand(args ...string) *exec.Cmd {
+	return exec.Command("nix", append([]string{"--extra-experimental-features", "nix-command flakes"}, args...)...)
+}
+
+type nixElement struct {
+	StorePaths []string `json:"storePaths"`
+}
+
+// nixProfile returns what `nix profile` installed, by the name it goes by there.
+func nixProfile() map[string]nixElement {
+	out, err := nixCommand("profile", "list", "--json").Output()
+	if err != nil {
+		return nil
+	}
+	var result struct {
+		Elements map[string]nixElement `json:"elements"`
+	}
+	if json.Unmarshal(out, &result) != nil {
+		return nil
+	}
+	return result.Elements
+}
+
+// nixProfileName finds a package in the profile. nix-env refuses to touch a
+// profile that `nix profile` made, so its packages must go through the latter.
+func nixProfileName(pkg string) (string, bool) {
+	for name, elem := range nixProfile() {
+		for _, sp := range elem.StorePaths {
+			if n, _ := parseNixStorePath(sp); n == pkg {
+				return name, true
+			}
+		}
+	}
+	return "", false
+}
+
 // scanNixProfile lists packages installed via `nix profile install`.
 func (n *Nix) scanNixProfile(seen map[string]bool) []model.Package {
-	out, err := exec.Command("nix", "profile", "list", "--json").Output()
-	if err != nil || len(out) == 0 {
-		return nil
-	}
-
-	// JSON structure: {"elements": {"name": {"storePaths": [...], ...}, ...}}
-	var result struct {
-		Elements map[string]struct {
-			StorePaths []string `json:"storePaths"`
-		} `json:"elements"`
-	}
-	if err := json.Unmarshal(out, &result); err != nil {
-		return nil
-	}
-
 	var pkgs []model.Package
-	for _, elem := range result.Elements {
+	for _, elem := range nixProfile() {
 		for _, sp := range elem.StorePaths {
 			name, version := parseNixStorePath(sp)
 			if name == "" || seen[name] {
@@ -157,6 +179,9 @@ func (n *Nix) scanNixOSSystem(seen map[string]bool) []model.Package {
 }
 
 func (n *Nix) RemoveCmd(name string) *exec.Cmd {
+	if name, ok := nixProfileName(name); ok {
+		return nixCommand("profile", "remove", name)
+	}
 	return exec.Command("nix-env", "-e", name)
 }
 
@@ -167,25 +192,10 @@ func (n *Nix) ListDependencies(pkgs []model.Package) map[string][]string {
 
 		// Try nix profile first
 		if commandExists("nix") {
-			out, _ := exec.Command("nix", "profile", "list", "--json").Output()
-			if len(out) > 0 {
-				var result struct {
-					Elements map[string]struct {
-						StorePaths []string `json:"storePaths"`
-					} `json:"elements"`
-				}
-				if json.Unmarshal(out, &result) == nil {
-					for _, elem := range result.Elements {
-						for _, sp := range elem.StorePaths {
-							n, _ := parseNixStorePath(sp)
-							if n == pkg.Name {
-								storePath = sp
-								break
-							}
-						}
-						if storePath != "" {
-							break
-						}
+			for _, elem := range nixProfile() {
+				for _, sp := range elem.StorePaths {
+					if n, _ := parseNixStorePath(sp); n == pkg.Name {
+						storePath = sp
 					}
 				}
 			}
@@ -251,6 +261,9 @@ func (n *Nix) Describe(pkgs []model.Package) map[string]string {
 }
 
 func (n *Nix) UpgradeCmd(name string) *exec.Cmd {
+	if name, ok := nixProfileName(name); ok {
+		return nixCommand("profile", "upgrade", name)
+	}
 	return exec.Command("nix-env", "--upgrade", name)
 }
 
