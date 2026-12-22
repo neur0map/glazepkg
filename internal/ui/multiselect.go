@@ -245,8 +245,16 @@ func (m *Model) executeBatch() tea.Cmd {
 }
 
 func runBatchOp(ctx context.Context, ops []batchOp, idx int, password, op string) tea.Cmd {
+	o := ops[idx]
+	if asksOnTerminal(o.pkg.Source, o.cmd) {
+		return runOnTerminal(ctx, o.cmd, func(err error) tea.Msg {
+			if err != nil {
+				return batchProgressMsg{name: o.pkg.Name, status: "failed", err: err.Error()}
+			}
+			return batchProgressMsg{name: o.pkg.Name, status: "done"}
+		})
+	}
 	return func() tea.Msg {
-		o := ops[idx]
 		ctxCmd := exec.CommandContext(ctx, o.cmd.Args[0], o.cmd.Args[1:]...)
 		if o.privileged && password != "" {
 			ctxCmd.Stdin = strings.NewReader(password + "\n")

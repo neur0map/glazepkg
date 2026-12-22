@@ -1833,6 +1833,12 @@ func formatDuration(d time.Duration) string {
 func (m *Model) runUpgradeRequest(req upgradeRequest) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.upgradeCancel = cancel
+	if asksOnTerminal(req.pkg.Source, req.cmd) {
+		return runOnTerminal(ctx, req.cmd, func(err error) tea.Msg {
+			cancel()
+			return upgradeResultMsg{pkg: req.pkg, err: err, opLabel: req.opLabel}
+		})
+	}
 	// Rebuild the command with context so it can be cancelled on quit
 	ctxCmd := exec.CommandContext(ctx, req.cmd.Args[0], req.cmd.Args[1:]...)
 	ctxCmd.Dir = req.cmd.Dir
@@ -2002,7 +2008,11 @@ func upgradeConfirmBody(m *Model) string {
 			b.WriteString(m.passwordInput.View())
 			b.WriteString("\n")
 		} else {
-			b.WriteString("\n" + warnStyle.Render("requires an elevated terminal"))
+			hint := "requires an elevated terminal"
+			if asksOnTerminal(req.pkg.Source, req.cmd) {
+				hint = "runs in this terminal and may ask for your password"
+			}
+			b.WriteString("\n" + warnStyle.Render(hint))
 			b.WriteString("\n")
 		}
 	}
