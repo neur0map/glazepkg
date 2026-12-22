@@ -11,22 +11,32 @@ import (
 func TestLocalOwnedRoot(t *testing.T) {
 	home := "/home/u"
 	cases := []struct {
-		in       string
-		wantRoot string
-		wantOK   bool
+		name, in, wantRoot string
 	}{
-		{"/home/u/.local/zed.app/bin/zed", "/home/u/.local/zed.app", true},
-		{"/home/u/.local/share/ryoku-apps/discord-1.0.144/Discord/discord", "/home/u/.local/share/ryoku-apps/discord-1.0.144", true},
-		{"/home/u/.local/share/claude/versions/2.1.193", "/home/u/.local/share/claude", true},
-		{"/home/u/.local/bin/omp", "", false}, // bare bin/, owns no dir
-		{"/usr/local/bin/foo", "", false},     // bare bin/ in a system container
-		{"/opt/vendorapp/bin/app", "/opt/vendorapp", true},
-		{"/usr/bin/kitty", "", false}, // not under any container
+		{"Zed", "/home/u/.local/zed.app/bin/zed", "/home/u/.local/zed.app"},
+		{"Discord", "/home/u/.local/share/ryoku-apps/discord-1.0.144/Discord/discord", "/home/u/.local/share/ryoku-apps/discord-1.0.144"},
+		{"claude", "/home/u/.local/share/claude/versions/2.1.193", "/home/u/.local/share/claude"},
+		{"Zen Browser", "/home/u/.local/opt/zen/zen", "/home/u/.local/opt/zen"},
+		{"Cursor", "/home/u/Applications/Cursor-1.2.AppImage", "/home/u/Applications/Cursor-1.2.AppImage"},
+		{"Vendor App", "/opt/vendor-app-linux-x64/start", "/opt/vendor-app-linux-x64"},
+		{"omp", "/home/u/.local/bin/omp", ""}, // bare bin/, owns no dir
+		{"foo", "/usr/local/bin/foo", ""},     // bare bin/ in a system container
+		{"kitty", "/usr/bin/kitty", ""},       // not under any container
+
+		// Folders many things live in. Each of these was once deleted whole.
+		{"Ryoport", "/home/u/.local/share/ryoku/bin/ryoport", ""},
+		{"ryoku", "/home/u/.local/share/ryoku/bin/ryoku", ""},
+		{"Ryoni", "/home/u/.local/share/oni-helper/ryoni", ""},
+		{"opencode", "/home/u/.local/lib/node_modules/opencode/bin/opencode", ""},
+		{"python3.13", "/home/u/.local/share/uv/python/cpython-3.13/bin/python3.13", ""},
+		{"ruff", "/home/u/.local/share/pipx/venvs/ruff/bin/ruff", ""},
+		{"Steam", "/home/u/.local/share/Steam/steam", ""},
+		{"Google Chrome", "/opt/google/chrome/google-chrome", ""},
 	}
 	for _, c := range cases {
-		root, ok := ownedRoot(c.in, home)
-		if root != c.wantRoot || ok != c.wantOK {
-			t.Errorf("ownedRoot(%q) = (%q, %v), want (%q, %v)", c.in, root, ok, c.wantRoot, c.wantOK)
+		root, ok := ownedRoot(c.in, home, c.name)
+		if root != c.wantRoot || ok != (c.wantRoot != "") {
+			t.Errorf("ownedRoot(%q, %q) = (%q, %v), want %q", c.in, c.name, root, ok, c.wantRoot)
 		}
 	}
 }
@@ -85,7 +95,8 @@ func TestLocalIsSafeRemovePath(t *testing.T) {
 		{"/home/u/.local/zed.app", true},
 		{"/home/u/.local/share/applications/x.desktop", true},
 		{"/opt/vendorapp", true},
-		{"/home/u/.local", false},  // denylisted root
+		{"/home/u/.local", false}, // denylisted root
+		{"/home/u/.local/opt", false},
 		{"/home/u", false},         // home itself
 		{"/home/u/.config", false}, // protected config root
 		{"/usr/local/bin", false},  // denylisted

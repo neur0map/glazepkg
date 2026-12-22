@@ -6,10 +6,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/neur0map/glazepkg/internal/model"
 )
@@ -201,7 +203,8 @@ func localAppFromEntry(path, home string, entry map[string]string) localApp {
 		if real == "" {
 			continue
 		}
-		if root, ok := ownedRoot(real, home); ok {
+		id := strings.TrimSuffix(filepath.Base(path), ".desktop")
+		if root, ok := ownedRoot(real, home, app.name, id, id[strings.LastIndexByte(id, '.')+1:], filepath.Base(prog)); ok {
 			app.roots = appendUnique(app.roots, root)
 			app.paths = appendUnique(app.paths, root)
 		}
@@ -263,7 +266,7 @@ func scanLocalBinaries(home string, claimedRoots []string) []localApp {
 			if underAnyRoot(real, claimedRoots) || underAnyRoot(path, claimedRoots) {
 				continue
 			}
-			// uv and pipx link native tools (ruff) here too, and remove them.
+			// uv, pipx and npm link native tools (ruff) here too, and remove them.
 			if underAnyRoot(real, toolRoots) {
 				continue
 			}
@@ -299,7 +302,7 @@ func scanLocalBinaries(home string, claimedRoots []string) []localApp {
 			scope:       scopeFor(c.path, home),
 			installedAt: fileModTime(c.real),
 		}
-		if root, ok := ownedRoot(c.real, home); ok {
+		if root, ok := ownedRoot(c.real, home, c.name); ok {
 			app.roots = appendUnique(app.roots, root)
 			app.paths = appendUnique(app.paths, root)
 		} else if c.real != "" && c.real != c.path {
@@ -316,16 +319,17 @@ func scanLocalBinaries(home string, claimedRoots []string) []localApp {
 	return apps
 }
 
-// languageToolRoots lists where uv and pipx keep the tools they install.
+// languageToolRoots lists where uv, pipx and npm keep what they install.
 func languageToolRoots(home string) []string {
 	data := os.Getenv("XDG_DATA_HOME")
 	if data == "" {
 		data = filepath.Join(home, ".local", "share")
 	}
 	roots := []string{
-		filepath.Join(data, "uv", "tools"),
-		filepath.Join(data, "pipx", "venvs"),
-		filepath.Join(home, ".local", "pipx", "venvs"),
+		filepath.Join(data, "uv"),
+		filepath.Join(data, "pipx"),
+		filepath.Join(home, ".local", "pipx"),
+		filepath.Join(home, ".local", "lib", "node_modules"),
 	}
 	if dir := os.Getenv("UV_TOOL_DIR"); dir != "" {
 		roots = append(roots, dir)
@@ -374,6 +378,7 @@ func appContainers(home string) []string {
 		filepath.Join(home, ".local", "share", "ryoku-apps"),
 		filepath.Join(home, ".local", "share"),
 		filepath.Join(home, ".local", "lib"),
+		filepath.Join(home, ".local", "opt"),
 		filepath.Join(home, ".local"),
 		filepath.Join(home, "Applications"),
 		filepath.Join(home, "apps"),
@@ -397,14 +402,32 @@ var sharedSubdirs = map[string]bool{
 	"bin": true, "sbin": true, "lib": true, "lib64": true, "libexec": true,
 	"share": true, "applications": true, "icons": true, "fonts": true,
 	"man": true, "include": true, "etc": true, "games": true, "src": true,
+	"opt": true, "node_modules": true, "uv": true, "pipx": true,
+	// Named after an app, yet they also hold the user's own files.
+	"ryoku": true, "steam": true,
+}
+
+// versionTail is what a release adds to an app's folder name, e.g. the
+// "-1.0.144" of discord-1.0.144 or the "-linux-x64" of zed-linux-x64.
+var versionTail = regexp.MustCompile(`(?i)(\.app|[-_. ]v?\d.*|[-_. ](linux|x64|x86|amd64|aarch64|arm64).*)$`)
+
+// folderKey reduces a name to what an app and its folder have in common.
+func folderKey(name string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, versionTail.ReplaceAllString(name, ""))
 }
 
 // ownedRoot returns the self-contained install directory p belongs to, e.g.
 // ~/.local/zed.app for ~/.local/zed.app/bin/zed. It picks the deepest known
 // container p sits under, then the single directory beneath it. ok is false
 // when p sits directly in a shared dir (a bare bin/), meaning the binary owns
-// no directory of its own.
-func ownedRoot(p, home string) (string, bool) {
+// no directory of its own. Removal deletes the directory whole, so it must also
+// carry one of the app's names: one app inside a folder does not make it its own.
+func ownedRoot(p, home string, names ...string) (string, bool) {
 	p = filepath.Clean(p)
 	best := ""
 	for _, c := range appContainers(home) {
@@ -424,7 +447,17 @@ func ownedRoot(p, home string) (string, bool) {
 	if seg == "" || sharedSubdirs[strings.ToLower(seg)] {
 		return "", false
 	}
-	return filepath.Join(best, seg), true
+	root := filepath.Join(best, seg)
+	if root == p {
+		return root, true // a lone file, such as an AppImage
+	}
+	key := folderKey(seg)
+	for _, name := range append(names, filepath.Base(p)) {
+		if key != "" && folderKey(name) == key {
+			return root, true
+		}
+	}
+	return "", false
 }
 
 // --- desktop file parsing ---
@@ -699,6 +732,7 @@ func removeDenylist(home string) []string {
 			filepath.Join(home, ".local"),
 			filepath.Join(home, ".local", "bin"),
 			filepath.Join(home, ".local", "lib"),
+			filepath.Join(home, ".local", "opt"),
 			filepath.Join(home, ".local", "share"),
 			filepath.Join(home, ".local", "share", "applications"),
 			filepath.Join(home, ".local", "share", "icons"),
