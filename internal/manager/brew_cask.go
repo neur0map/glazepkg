@@ -135,6 +135,9 @@ func brewCaskInstalledVersion(c brewCask) string {
 
 func (b *BrewCask) Search(query string) ([]model.Package, error) {
 	out, err := exec.Command("brew", "search", "--casks", query).Output()
+	if noMatch(err) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

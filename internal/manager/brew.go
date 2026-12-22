@@ -218,6 +218,9 @@ func (b *Brew) RemoveCmd(name string) *exec.Cmd {
 func (b *Brew) Search(query string) ([]model.Package, error) {
 	// Run: brew search --formulae query, which returns names one per line
 	out, err := exec.Command("brew", "search", "--formulae", query).Output()
+	if noMatch(err) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

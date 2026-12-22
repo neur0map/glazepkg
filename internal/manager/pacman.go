@@ -2,6 +2,7 @@ package manager
 
 import (
 	"bufio"
+	"errors"
 	"os/exec"
 	"strings"
 	"time"
@@ -168,12 +169,26 @@ func (p *Pacman) RemoveCmdWithDeps(name string) *exec.Cmd {
 	return privilegedCmd("pacman", "-Rns", name)
 }
 
+// noMatch tells a search that found nothing from one that failed: pacman and
+// brew exit 1 for both, but only a failure says what went wrong.
+func noMatch(err error) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return false
+	}
+	said := strings.TrimSpace(string(exit.Stderr))
+	return said == "" || strings.Contains(said, "No formulae or casks found")
+}
+
 func (p *Pacman) Search(query string) ([]model.Package, error) {
 	// Run: pacman -Ss query
 	// Output format pairs of lines:
 	//   repo/name version [optional info]
 	//       description text
 	out, err := exec.Command("pacman", "-Ss", query).Output()
+	if noMatch(err) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
