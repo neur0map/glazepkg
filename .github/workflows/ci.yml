@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, unstable-dev]
   pull_request:
-    branches: [main]
+    branches: [main, unstable-dev]
 
 jobs:
   unit-tests:
@@ -24,7 +24,7 @@ jobs:
         run: go vet ./...
 
       - name: Unit tests
-        run: go test ./tests/parsing/... ./internal/cli/... -v
+        run: go test ./tests/parsing/... ./internal/... -v
 
   integration-macos:
     runs-on: macos-latest

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/neur0map/glazepkg/internal/config"
 	"github.com/neur0map/glazepkg/internal/manager"
 	"github.com/neur0map/glazepkg/internal/model"
@@ -286,10 +288,7 @@ func (s *styler) mgrColorOf(src model.Source) string {
 }
 
 func padRight(s string, n int) string {
-	if len(s) >= n {
-		return s
-	}
-	return s + strings.Repeat(" ", n-len(s))
+	return s + strings.Repeat(" ", max(n-ansi.StringWidth(s), 0))
 }
 
 func clamp(v, lo, hi int) int {

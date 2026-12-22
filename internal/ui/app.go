@@ -844,10 +844,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		var rescan tea.Cmd
 		if msg.err != nil {
-			errMsg := msg.err.Error()
-			if len(errMsg) > 120 {
-				errMsg = errMsg[:120] + "..."
-			}
+			errMsg := truncateToWidth(msg.err.Error(), 120)
 			m.upgradeNotifMsg = fmt.Sprintf("%s failed: %s", op, errMsg)
 			m.upgradeNotifErr = true
 		} else {
@@ -878,10 +875,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.removeCancel = nil
 		var rescan tea.Cmd
 		if msg.err != nil {
-			errMsg := msg.err.Error()
-			if len(errMsg) > 120 {
-				errMsg = errMsg[:120] + "..."
-			}
+			errMsg := truncateToWidth(msg.err.Error(), 120)
 			m.removeNotifMsg = fmt.Sprintf("remove failed: %s", errMsg)
 			m.removeNotifErr = true
 		} else {
@@ -1657,10 +1651,7 @@ func (m Model) View() string {
 			nameStyle := StyleDim
 			line := icon + nameStyle.Render(entry.name)
 			if entry.status == "failed" && entry.err != "" {
-				errTrunc := entry.err
-				if len(errTrunc) > 60 {
-					errTrunc = errTrunc[:60] + "..."
-				}
+				errTrunc := truncateToWidth(entry.err, 60)
 				line += StyleDim.Render(" — " + errTrunc)
 			}
 			b.WriteString(line + "\n")
@@ -1714,7 +1705,7 @@ func (m Model) renderListView(b *strings.Builder) {
 	// Tabs — centered within the panel's inner width.
 	var panelContent strings.Builder
 	if len(m.tabs) > 0 {
-		tabs := renderTabs(m.tabs, m.activeTab)
+		tabs := renderTabs(m.tabs, m.activeTab, innerW)
 		panelContent.WriteString(lipgloss.PlaceHorizontal(innerW, lipgloss.Center, tabs))
 		panelContent.WriteString("\n")
 		panelContent.WriteString(StyleDim.Render(strings.Repeat("─", innerW)))
@@ -1886,20 +1877,13 @@ func extractErrorLines(raw string) string {
 		}
 	}
 	if len(errLines) > 0 {
-		msg := strings.Join(errLines, "; ")
-		if len(msg) > 200 {
-			msg = msg[:200] + "..."
-		}
-		return msg
+		return truncateToWidth(strings.Join(errLines, "; "), 200)
 	}
 	// Fallback: last non-empty line
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
 		if line != "" && !strings.Contains(line, "password") {
-			if len(line) > 200 {
-				line = line[:200] + "..."
-			}
-			return line
+			return truncateToWidth(line, 200)
 		}
 	}
 	return ""
@@ -2242,10 +2226,7 @@ func removeConfirmBody(m *Model) string {
 	// RequiredBy warning
 	if len(req.pkg.RequiredBy) > 0 {
 		warnStyle := lipgloss.NewStyle().Foreground(ColorYellow)
-		reqList := strings.Join(req.pkg.RequiredBy, ", ")
-		if len(reqList) > 60 {
-			reqList = reqList[:60] + "..."
-		}
+		reqList := truncateToWidth(strings.Join(req.pkg.RequiredBy, ", "), 60)
 		b.WriteString("\n" + warnStyle.Render("⚠ required by: "+reqList))
 		b.WriteString("\n")
 	}
@@ -2283,10 +2264,7 @@ func removeConfirmBody(m *Model) string {
 			b.WriteString(StyleDim.Render("orphaned deps to remove:"))
 			b.WriteString("\n")
 			depStyle := lipgloss.NewStyle().Foreground(ColorSubtext)
-			depList := strings.Join(req.pkg.DependsOn, ", ")
-			if len(depList) > 60 {
-				depList = depList[:60] + "..."
-			}
+			depList := truncateToWidth(strings.Join(req.pkg.DependsOn, ", "), 60)
 			b.WriteString(depStyle.Render("  " + depList))
 			b.WriteString("\n")
 
@@ -2305,9 +2283,7 @@ func removeConfirmBody(m *Model) string {
 			if len(conflicts) > 0 {
 				warnStyle := lipgloss.NewStyle().Foreground(ColorYellow)
 				for _, c := range conflicts {
-					if len(c) > 60 {
-						c = c[:60] + "..."
-					}
+					c = truncateToWidth(c, 60)
 					b.WriteString("\n" + warnStyle.Render("⚠ "+c))
 				}
 				b.WriteString("\n")

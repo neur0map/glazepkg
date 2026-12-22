@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/neur0map/glazepkg/internal/manager"
 	"github.com/neur0map/glazepkg/internal/model"
@@ -296,22 +297,7 @@ func detailKeybinds(m *Model) string {
 // truncateToWidth clips a plain string (no ANSI) to n columns, appending an
 // ellipsis if truncated. Safe for field values that don't contain styling.
 func truncateToWidth(s string, n int) string {
-	if n <= 0 {
-		return ""
-	}
-	if lipgloss.Width(s) <= n {
-		return s
-	}
-	if n == 1 {
-		return "…"
-	}
-	// Byte-based truncation is fine for the values we pass (paths, versions,
-	// simple identifiers). Multibyte characters are rare here.
-	runes := []rune(s)
-	if len(runes) > n-1 {
-		runes = runes[:n-1]
-	}
-	return string(runes) + "…"
+	return ansi.Truncate(s, n, "…")
 }
 
 func formatSource(pkg model.Package) string {
@@ -473,9 +459,7 @@ func pkgHelpBody(m *Model) string {
 	var b strings.Builder
 	for i := scroll; i < end; i++ {
 		line := lines[i]
-		if len(line) > contentWidth {
-			line = line[:contentWidth-1] + "…"
-		}
+		line = truncateToWidth(line, contentWidth)
 		trimmed := strings.TrimSpace(line)
 
 		// Style classification: cyan bold for headings, green for flags, normal for body.

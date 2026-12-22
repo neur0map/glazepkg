@@ -100,14 +100,29 @@ func buildTabs(pkgs []model.Package) []tabItem {
 	return tabs
 }
 
-func renderTabs(tabs []tabItem, active int) string {
+// renderTabs joins the tabs, starting a new line when the next one would not
+// fit in width.
+func renderTabs(tabs []tabItem, active, width int) string {
 	sep := lipgloss.NewStyle().Foreground(ColorSubtext).Render(" · ")
 
-	var parts []string
+	var b strings.Builder
+	lineW := 0
 	for i, t := range tabs {
-		parts = append(parts, renderTab(t, i == active))
+		tab := renderTab(t, i == active)
+		w := lipgloss.Width(tab)
+		switch {
+		case lineW == 0:
+		case lineW+lipgloss.Width(sep)+w > width:
+			b.WriteString("\n")
+			lineW = 0
+		default:
+			b.WriteString(sep)
+			lineW += lipgloss.Width(sep)
+		}
+		b.WriteString(tab)
+		lineW += w
 	}
-	return strings.Join(parts, sep)
+	return b.String()
 }
 
 // renderTab renders a single tab as a pill. Active tabs use the source's

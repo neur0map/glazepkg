@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/neur0map/glazepkg/internal/model"
 )
@@ -19,15 +20,14 @@ func renderPackageTable(pkgs []model.Package, cursor, scroll, tableHeight, width
 
 	// Column widths from terminal width
 	usable := width - 4
-	if usable < 60 {
-		usable = 60
+	if usable < 45 { // the column minimums below
+		usable = 45
 	}
 
 	// Fixed columns: 2 padding + name + 2 gap + version + 2 gap + badge(8) + 2 gap + desc
 	colName := usable * 25 / 100
 	colVer := usable * 12 / 100
 	colBadge := badgeWidth + 2 // badge + gaps
-	colDesc := usable - colName - colVer - colBadge
 
 	if colName < 15 {
 		colName = 15
@@ -35,9 +35,7 @@ func renderPackageTable(pkgs []model.Package, cursor, scroll, tableHeight, width
 	if colVer < 10 {
 		colVer = 10
 	}
-	if colDesc < 10 {
-		colDesc = 10
-	}
+	colDesc := usable - colName - colVer - colBadge
 
 	// Header — pad each header label to column width using plain strings
 	lastCol := "DESCRIPTION"
@@ -228,17 +226,11 @@ func renderFixedBadge(source model.Source) string {
 		Render(label)
 }
 
+// truncate puts s on one line of at most max columns. It counts what the
+// terminal draws, not bytes: half a character has no width a terminal agrees
+// on, and the border after it moves (#70).
 func truncate(s string, max int) string {
-	if max <= 0 {
-		return ""
-	}
-	if len(s) <= max {
-		return s
-	}
-	if max <= 1 {
-		return "."
-	}
-	return s[:max-1] + "…"
+	return ansi.Truncate(strings.Join(strings.Fields(s), " "), max, "…")
 }
 
 func formatTimeAgo(t time.Time) string {
