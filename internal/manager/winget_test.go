@@ -260,51 +260,62 @@ func TestWingetParseUpgradeOutputEmptyTable(t *testing.T) {
 	}
 }
 
-// ── parseJSON ────────────────────────────────────────────────────────────────
+// ── current winget tables ────────────────────────────────────────────────────
 
-func TestWingetParseJSONFlatArray(t *testing.T) {
-	w := &Winget{}
-	data := []byte(`[{"Name":"Git","Id":"Git.Git","Version":"2.44.0","Source":"winget"},{"Name":"7-Zip","Id":"7zip.7zip","Version":"24.09","Source":"winget"}]`)
-	pkgs, err := w.parseJSON(data)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+// What winget 1.29 prints: progress frames before the header, one unbroken
+// separator, CRLF, and long names shortened with "…".
+const wingetCurrentList = "\r   - \r   \\ \r                    \r" +
+	"Name             Id                  Version Available Source\r\n" +
+	"------------------------------------------------------------\r\n" +
+	"Git              Git.Git             2.44.0  2.45.0    winget\r\n" +
+	"Microsoft Visua… Microsoft.VCRedist… 14.38             winget\r\n" +
+	"Local Thing      ARP\\Local           1.0                     \r\n"
+
+func TestWingetListCurrentFormat(t *testing.T) {
+	pkgs := (&Winget{}).parseTextOutput(wingetCurrentList)
+	want := [][3]string{
+		{"Git", "2.44.0", "winget"},
+		{"Microsoft Visua…", "14.38", "winget"},
+		{"Local Thing", "1.0", ""},
 	}
-	if len(pkgs) != 2 {
-		t.Fatalf("expected 2 packages, got %d", len(pkgs))
+	if len(pkgs) != len(want) {
+		t.Fatalf("got %d packages, want %d: %v", len(pkgs), len(want), pkgs)
 	}
-	if pkgs[0].Name != "Git" || pkgs[0].Version != "2.44.0" {
-		t.Errorf("pkg[0] = {%s %s}, want {Git 2.44.0}", pkgs[0].Name, pkgs[0].Version)
+	for i, w := range want {
+		if got := [3]string{pkgs[i].Name, pkgs[i].Version, pkgs[i].Repository}; got != w {
+			t.Errorf("[%d] = %q, want %q", i, got, w)
+		}
 	}
 }
 
-func TestWingetParseJSONSourcesSchema(t *testing.T) {
-	w := &Winget{}
-	data := []byte(`{"Sources":[{"Packages":[{"Name":"Git","Id":"Git.Git","Version":"2.44.0"}]}]}`)
-	pkgs, err := w.parseJSON(data)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(pkgs) != 1 || pkgs[0].Name != "Git" {
-		t.Errorf("expected [{Git 2.44.0}], got %v", pkgs)
+func TestWingetListWithoutSourceColumn(t *testing.T) {
+	pkgs := (&Winget{}).parseTextOutput("Name Id      Version Available\n" +
+		"------------------------------\n" +
+		"Git  Git.Git 2.44.0  2.45.0\n")
+	if len(pkgs) != 1 || pkgs[0].Version != "2.44.0" || pkgs[0].Repository != "" {
+		t.Errorf("got %+v", pkgs)
 	}
 }
 
-func TestWingetParseJSONUnknownSchema(t *testing.T) {
-	w := &Winget{}
-	_, err := w.parseJSON([]byte(`{"unknown":"field"}`))
-	if err == nil {
-		t.Error("expected error for unrecognized schema, got nil")
+func TestWingetUpgradeCurrentFormat(t *testing.T) {
+	updates := (&Winget{}).parseUpgradeOutput("Name   Id        Version  Verfügbar Quelle\n" +
+		"-------------------------------------------\n" +
+		"Git    Git.Git   2.44.0   2.45.0    winget\n" +
+		"1 upgrades available.\n\n" +
+		"The following packages need explicit targeting for upgrade:\n" +
+		"Name     Id              Version Available Source\n" +
+		"-------------------------------------------------\n" +
+		"Discord  Discord.Discord 1.0.1   1.0.2     winget\n")
+	if len(updates) != 2 || updates["Git"] != "2.45.0" || updates["Discord"] != "1.0.2" {
+		t.Errorf("got %v", updates)
 	}
 }
 
-func TestWingetParseJSONMissingVersion(t *testing.T) {
-	w := &Winget{}
-	data := []byte(`[{"Name":"NoVer","Id":"no.ver","Version":""}]`)
-	pkgs, err := w.parseJSON(data)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(pkgs) != 1 || pkgs[0].Version != "unknown" {
-		t.Errorf("expected version='unknown', got %q", pkgs[0].Version)
+func TestWingetSearchCurrentFormat(t *testing.T) {
+	pkgs := (&Winget{}).parseSearchOutput("Name Id      Version Source\n" +
+		"---------------------------\n" +
+		"Git  Git.Git 2.45.0  winget\n")
+	if len(pkgs) != 1 || pkgs[0].Name != "Git" || pkgs[0].Version != "2.45.0" {
+		t.Errorf("got %+v", pkgs)
 	}
 }

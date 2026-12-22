@@ -3,6 +3,20 @@
 Notable changes to gpk. Dates are roughly when work landed; the format loosely
 follows Keep a Changelog.
 
+## Unreleased
+
+### Fixed
+- AUR installs and upgrades started in the TUI run in the terminal, so the sudo
+  prompt from yay, paru or makepkg is visible and can be answered. A failed run
+  stays on screen until Enter (#76).
+- winget: installed packages, updates and search results are read from the
+  tables current winget prints, with one unbroken separator line, in any
+  language, and with shortened names (#75).
+- winget: packages show the source they came from, and a scan starts winget
+  once instead of twice (#78).
+- `gpk outdated` checks Maven artifacts in parallel against
+  `maven-metadata.xml`, instead of one slow search request each (#77).
+
 ## v0.7.0 (2026-11-16)
 
 ### Added
