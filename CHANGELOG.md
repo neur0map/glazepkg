@@ -39,6 +39,8 @@ follows Keep a Changelog.
 - dnf5 (Fedora 41 and later): installed packages, search, and removal with
   unused dependencies work again. A plain `gpk remove` now keeps dependencies
   under dnf, as `--with-deps` promises.
+- A search marks a package as installed only under the manager that has it, not
+  under every manager with a package of that name.
 - A search or install that finds nothing says so, instead of blaming the
   connection to pacman.
 - Search lists an exact name first, then the system's managers before the

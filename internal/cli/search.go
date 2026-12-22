@@ -237,11 +237,11 @@ func markInstalledRows(rows []searchRow) {
 	installed := make(map[string]bool, len(cached))
 	for _, p := range cached {
 		installed[string(p.Source)+":"+p.Name] = true
-		installed["*:"+p.Name] = true
 	}
 	for i := range rows {
 		n := installName(rows[i].pkg)
-		if installed[string(rows[i].pkg.Source)+":"+n] || installed["*:"+n] {
+		// only for the manager that has it: npm's "lazygit" is another program
+		if installed[string(rows[i].pkg.Source)+":"+n] || rows[i].mgr != nil && installed[string(rows[i].mgr.Name())+":"+n] {
 			rows[i].installed = true
 		}
 	}

@@ -60,6 +60,7 @@ func TestMarkInstalledRows(t *testing.T) {
 	rows := []searchRow{
 		{pkg: model.Package{Name: "x", Source: model.SourcePacman}},
 		{pkg: model.Package{Name: "y", Source: model.SourcePacman}},
+		{pkg: model.Package{Name: "x", Source: model.SourceNpm}},
 	}
 	markInstalledRows(rows)
 	if !rows[0].installed {
@@ -67,6 +68,9 @@ func TestMarkInstalledRows(t *testing.T) {
 	}
 	if rows[1].installed {
 		t.Error("y should not be marked installed")
+	}
+	if rows[2].installed {
+		t.Error("npm's x is another package, and it is not installed")
 	}
 }
 
