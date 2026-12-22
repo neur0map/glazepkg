@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -13,186 +14,105 @@ import (
 
 const badgeWidth = 8 // fixed visual width for all manager badges
 
-func renderPackageTable(pkgs []model.Package, cursor, scroll, tableHeight, width int, showSize bool, upgradingPkg, removingPkg string, selections map[string]bool) string {
-	if len(pkgs) == 0 {
-		return StyleDim.Render("\n  No packages found.")
+// columnWidths fits the name and version columns to what they hold and leaves
+// the description at least half. Both include the gap after them.
+func columnWidths(usable int, names, versions func(i int) string, n int) (name, version int) {
+	for i := range n {
+		name = max(name, utf8.RuneCountInString(names(i)))
+		version = max(version, utf8.RuneCountInString(versions(i)))
 	}
+	name = max(min(name+4, usable*34/100), 15)       // marker and gap
+	version = max(min(version+4, usable*20/100), 12) // arrow and gap
+	return name, version
+}
 
-	// Column widths from terminal width
-	usable := width - 4
-	if usable < 45 { // the column minimums below
-		usable = 45
-	}
+// renderPackageTable draws the visible part of the list, width columns wide.
+func (m Model) renderPackageTable(width int, showSize bool) string {
+	pkgs := m.filteredPkgs
+	usable := max(width-2, 45) // the cursor bar takes two columns
 
-	// Fixed columns: 2 padding + name + 2 gap + version + 2 gap + badge(8) + 2 gap + desc
-	colName := usable * 25 / 100
-	colVer := usable * 12 / 100
-	colBadge := badgeWidth + 2 // badge + gaps
-
-	if colName < 15 {
-		colName = 15
-	}
-	if colVer < 10 {
-		colVer = 10
-	}
+	colName, colVer := columnWidths(usable,
+		func(i int) string { return pkgs[i].Name },
+		func(i int) string { return pkgs[i].Version }, len(pkgs))
+	colBadge := badgeWidth + 2
 	colDesc := usable - colName - colVer - colBadge
 
-	// Header — pad each header label to column width using plain strings
 	lastCol := "DESCRIPTION"
 	if showSize {
 		lastCol = "SIZE"
 	}
-	header := "  " +
-		padCell(StyleTableHeader.Render("PACKAGE"), colName) +
-		padCell(StyleTableHeader.Render("VERSION"), colVer) +
-		padCell(StyleTableHeader.Render("MANAGER"), colBadge) +
-		StyleTableHeader.Render(lastCol)
-
-	// Scrolling viewport
-	if tableHeight < 1 {
-		tableHeight = 1
+	lines := []string{
+		"  " + padCell(StyleTableHeader.Render("PACKAGE"), colName) +
+			padCell(StyleTableHeader.Render("VERSION"), colVer) +
+			padCell(StyleTableHeader.Render("MANAGER"), colBadge) +
+			StyleTableHeader.Render(lastCol),
+		StyleDim.Render("  " + strings.Repeat("─", usable)),
 	}
 
-	start := scroll
-	end := start + tableHeight
-	if end > len(pkgs) {
-		end = len(pkgs)
-	}
+	bold := func(c lipgloss.TerminalColor) lipgloss.Style { return lipgloss.NewStyle().Foreground(c).Bold(true) }
+	accent := bold(ColorBlue).Render("▎") + " "
 
-	var lines []string
-	lines = append(lines, header)
-	lines = append(lines, StyleDim.Render("  "+strings.Repeat("─", min(usable, width-4))))
-
-	updateIndicator := lipgloss.NewStyle().Foreground(ColorGreen).Bold(true)
-	sizeStyle := lipgloss.NewStyle().Foreground(ColorYellow).Bold(true)
-
-	upgradingStyle := lipgloss.NewStyle().Foreground(ColorYellow).Bold(true)
-
-	selectedStyle := lipgloss.NewStyle().Foreground(ColorPurple)
-
-	cursorAccent := lipgloss.NewStyle().Foreground(ColorBlue).Bold(true).Render("▎") + " "
-	normalGutter := "  "
-
-	for i := start; i < end; i++ {
+	height := max(m.tableHeight, 1)
+	for i := m.scroll; i < min(m.scroll+height, len(pkgs)); i++ {
 		p := pkgs[i]
-		name := truncate(p.Name, colName-2)
-		isSelected := len(selections) > 0 && selections[p.Key()]
-		hasUpdate := p.LatestVersion != "" && p.LatestVersion != p.Version
-		ver := truncate(p.Version, colVer-4)
-		badge := renderFixedBadge(p.Source)
-		isUpgrading := upgradingPkg != "" && p.Name == upgradingPkg
-		isRemoving := removingPkg != "" && p.Name == removingPkg
+		marked := m.selections[p.Key()]
+		upgrading := m.upgradingPkgName != "" && p.Name == m.upgradingPkgName
+		removing := m.removingPkgName != "" && p.Name == m.removingPkgName
 
-		// Last column: show size when filtering by size, otherwise description
-		var lastText string
+		nameStyle, rest, arrow := StyleNormal, StyleDim, bold(ColorGreen)
+		gutter, marker := "  ", ""
+		if m.multiSelect {
+			marker = "○ "
+		}
+		switch {
+		case marked:
+			nameStyle, marker = lipgloss.NewStyle().Foreground(ColorPurple), "● "
+			rest = nameStyle
+			if i == m.cursor {
+				nameStyle = nameStyle.Bold(true).Underline(true)
+				rest = nameStyle
+			}
+		case i == m.cursor:
+			nameStyle, rest = StyleSelected, StyleSelected
+		case upgrading:
+			nameStyle, marker = bold(ColorYellow), "▸ "
+			rest, arrow = nameStyle, nameStyle
+		case removing:
+			nameStyle, marker = bold(ColorRed), "✗ "
+			rest = nameStyle
+		}
+		if i == m.cursor {
+			gutter = accent
+		}
+
+		ver := rest.Render(truncate(p.Version, colVer-4))
+		if p.LatestVersion != "" && p.LatestVersion != p.Version {
+			ver += " " + arrow.Render("↑")
+		}
+
+		last := p.Description
 		if showSize {
-			lastText = p.Size
-		} else {
-			lastText = p.Description
-			if len(p.RequiredBy) > 0 {
-				reqBy := strings.Join(p.RequiredBy, ", ")
-				if lastText != "" {
-					lastText = "req by " + reqBy + " — " + lastText
-				} else {
-					lastText = "req by " + reqBy
-				}
+			last = p.Size
+			if !marked && !upgrading && !removing {
+				rest = bold(ColorYellow)
+			}
+		} else if len(p.RequiredBy) > 0 {
+			last = "req by " + strings.Join(p.RequiredBy, ", ")
+			if p.Description != "" {
+				last += " — " + p.Description
 			}
 		}
-		desc := truncate(lastText, colDesc-1)
 
-		if i == cursor && isSelected {
-			// Cursor + selected: bright purple highlight
-			curSelStyle := lipgloss.NewStyle().Foreground(ColorPurple).Bold(true).Underline(true)
-			verCell := curSelStyle.Render(ver)
-			if hasUpdate {
-				verCell += " " + updateIndicator.Render("↑")
-			}
-			lastCell := curSelStyle.Render(desc)
-			line := cursorAccent +
-				padCell(curSelStyle.Render("● "+name), colName) +
-				padCell(verCell, colVer) +
-				padCell(badge, colBadge) +
-				lastCell
-			lines = append(lines, line)
-		} else if i == cursor {
-			verCell := StyleSelected.Render(ver)
-			if hasUpdate {
-				verCell += " " + updateIndicator.Render("↑")
-			}
-			lastCell := StyleSelected.Render(desc)
-			if showSize && p.Size != "" {
-				lastCell = sizeStyle.Render(desc)
-			}
-			namePrefix := name
-			if len(selections) > 0 {
-				namePrefix = "○ " + name
-			}
-			line := cursorAccent +
-				padCell(StyleSelected.Render(namePrefix), colName) +
-				padCell(verCell, colVer) +
-				padCell(badge, colBadge) +
-				lastCell
-			lines = append(lines, line)
-		} else if isSelected {
-			verCell := selectedStyle.Render(ver)
-			if hasUpdate {
-				verCell += " " + updateIndicator.Render("↑")
-			}
-			lastCell := selectedStyle.Render(desc)
-			line := normalGutter +
-				padCell(selectedStyle.Render("● "+name), colName) +
-				padCell(verCell, colVer) +
-				padCell(badge, colBadge) +
-				lastCell
-			lines = append(lines, line)
-		} else if isUpgrading {
-			verCell := upgradingStyle.Render(ver)
-			if hasUpdate {
-				verCell += " " + upgradingStyle.Render("↑")
-			}
-			lastCell := upgradingStyle.Render(desc)
-			line := normalGutter +
-				padCell(upgradingStyle.Render("▸ "+name), colName) +
-				padCell(verCell, colVer) +
-				padCell(badge, colBadge) +
-				lastCell
-			lines = append(lines, line)
-		} else if isRemoving {
-			removingStyle := lipgloss.NewStyle().Foreground(ColorRed).Bold(true)
-			verCell := removingStyle.Render(ver)
-			lastCell := removingStyle.Render(desc)
-			line := normalGutter +
-				padCell(removingStyle.Render("✗ "+name), colName) +
-				padCell(verCell, colVer) +
-				padCell(badge, colBadge) +
-				lastCell
-			lines = append(lines, line)
-		} else {
-			verCell := StyleDim.Render(ver)
-			if hasUpdate {
-				verCell += " " + updateIndicator.Render("↑")
-			}
-			lastCell := StyleDim.Render(desc)
-			if showSize && p.Size != "" {
-				lastCell = sizeStyle.Render(desc)
-			}
-			line := normalGutter +
-				padCell(StyleNormal.Render(name), colName) +
-				padCell(verCell, colVer) +
-				padCell(badge, colBadge) +
-				lastCell
-			lines = append(lines, line)
-		}
+		lines = append(lines, gutter+
+			padCell(nameStyle.Render(marker+truncate(p.Name, colName-2-lipgloss.Width(marker))), colName)+
+			padCell(ver, colVer)+
+			padCell(renderFixedBadge(p.Source), colBadge)+
+			rest.Render(truncate(last, colDesc)))
 	}
 
-	// Scroll indicator
-	total := len(pkgs)
-	if total > tableHeight {
-		pct := (cursor + 1) * 100 / total
-		indicator := fmt.Sprintf("  %d/%d (%d%%)", cursor+1, total, pct)
-		lines = append(lines, StyleDim.Render(indicator))
+	if total := len(pkgs); total > height {
+		lines = append(lines, StyleDim.Render(fmt.Sprintf("  %d/%d (%d%%)", m.cursor+1, total, (m.cursor+1)*100/total)))
 	}
-
 	return strings.Join(lines, "\n")
 }
 

@@ -327,13 +327,13 @@ func TestPgUp_EmptyListNoPanic(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestWindowResize_OffsetsDerivedFromPostFloorTableHeight(t *testing.T) {
-	// height=20 → height-18=2, floored to 5. Offsets must be computed from 5,
-	// not 2; otherwise botScrollOff gets clamped to 2 and the cursor soft-locks.
+	// Nothing is left for the table here, so it gets the minimum. Offsets must
+	// follow that; otherwise botScrollOff drops below it and the cursor locks.
 	m := Model{}
-	result, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	result, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 8})
 	m2 := result.(Model)
-	if m2.tableHeight != 5 {
-		t.Fatalf("tableHeight = %d, want 5", m2.tableHeight)
+	if m2.tableHeight != minTableHeight {
+		t.Fatalf("tableHeight = %d, want %d", m2.tableHeight, minTableHeight)
 	}
 	if m2.topScrollOff < 0 {
 		t.Errorf("topScrollOff = %d, must not be negative", m2.topScrollOff)
@@ -344,13 +344,13 @@ func TestWindowResize_OffsetsDerivedFromPostFloorTableHeight(t *testing.T) {
 }
 
 func TestWindowResize_ScrollReclampedWhenWindowGrows(t *testing.T) {
-	// 15 packages, scroll=10. Resize so tableHeight=12 → maxScroll=3; scroll
-	// must be pulled down so the last page is filled instead of left empty.
+	// 15 packages, scroll=10. After the window grows, scroll must be pulled down
+	// so the last page is filled instead of left empty.
 	pkgs := makePkgs(15)
 	m := Model{filteredPkgs: pkgs, scroll: 10, cursor: 10, tableHeight: 5}
-	result, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30}) // height-18=12
+	result, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
 	m2 := result.(Model)
-	maxScroll := len(pkgs) - m2.tableHeight
+	maxScroll := max(len(pkgs)-m2.tableHeight, 0)
 	if m2.scroll > maxScroll {
 		t.Errorf("scroll = %d, exceeds maxScroll %d after window grew", m2.scroll, maxScroll)
 	}
@@ -360,7 +360,7 @@ func TestWindowResize_CursorPulledIntoViewport(t *testing.T) {
 	// cursor beyond the new viewport bottom must be clamped in.
 	pkgs := makePkgs(30)
 	m := Model{filteredPkgs: pkgs, scroll: 0, cursor: 25, tableHeight: 30}
-	result, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 26}) // height-18=8
+	result, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	m2 := result.(Model)
 	if m2.cursor >= m2.scroll+m2.tableHeight {
 		t.Errorf("cursor %d outside viewport [%d, %d)", m2.cursor, m2.scroll, m2.scroll+m2.tableHeight)

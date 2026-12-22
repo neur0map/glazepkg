@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
@@ -80,7 +80,7 @@ func (m *Model) batchUpgradeSelected() tea.Cmd {
 
 	selected := m.selectedPkgs()
 	if len(selected) == 0 {
-		m.statusMsg = "no packages selected"
+		m.statusMsg = "nothing marked yet: space marks a package"
 		return nil
 	}
 
@@ -120,7 +120,7 @@ func (m *Model) batchRemoveSelected() tea.Cmd {
 
 	selected := m.selectedPkgs()
 	if len(selected) == 0 {
-		m.statusMsg = "no packages selected"
+		m.statusMsg = "nothing marked yet: space marks a package"
 		return nil
 	}
 
@@ -162,43 +162,14 @@ type batchConfirmState struct {
 func (m *Model) showBatchConfirm(ops []batchOp, op string, skipped []string) tea.Cmd {
 	m.pendingBatch = &batchConfirmState{ops: ops, op: op, skipped: skipped}
 
-	// Check if any ops need sudo
-	needsSudo := false
-	for _, o := range ops {
-		if o.privileged {
-			needsSudo = true
-			break
-		}
-	}
-
-	m.passwordInput.SetValue("")
-	if needsSudo {
-		m.batchFocus = 0 // password
-		m.passwordInput.Focus()
-		return tea.Batch(m.openModal(ModalConfirmBatch), textinput.Blink)
-	}
-	m.batchFocus = 1 // Yes
-	m.passwordInput.Blur()
-	return m.openModal(ModalConfirmBatch)
-}
-
-func (m *Model) batchNeedsSudo() bool {
-	if m.pendingBatch == nil {
-		return false
-	}
-	for _, o := range m.pendingBatch.ops {
-		if o.privileged {
-			return true
-		}
-	}
-	return false
+	return m.openConfirm(ModalConfirmBatch, slices.ContainsFunc(ops, func(o batchOp) bool { return o.privileged }))
 }
 
 func (m *Model) cancelBatchConfirm() {
 	m.pendingBatch = nil
 	m.passwordInput.SetValue("")
 	m.passwordInput.Blur()
-	m.statusMsg = "batch operation cancelled"
+	m.statusMsg = "cancelled"
 }
 
 func (m *Model) executeBatch() tea.Cmd {
@@ -206,10 +177,7 @@ func (m *Model) executeBatch() tea.Cmd {
 		return nil
 	}
 	batch := *m.pendingBatch
-	password := ""
-	if m.batchNeedsSudo() {
-		password = m.passwordInput.Value()
-	}
+	password := m.passwordInput.Value()
 
 	m.pendingBatch = nil
 	m.passwordInput.SetValue("")
@@ -389,7 +357,7 @@ func batchConfirmBody(m *Model) string {
 	var listBuf strings.Builder
 	if len(privPkgs) > 0 {
 		warnStyle := lipgloss.NewStyle().Foreground(ColorYellow)
-		listBuf.WriteString(warnStyle.Render("privileged (1 password for all):"))
+		listBuf.WriteString(warnStyle.Render("with sudo:"))
 		listBuf.WriteString("\n")
 		writeSortedSourceLists(&listBuf, privPkgs, wrapW)
 	}
@@ -397,7 +365,7 @@ func batchConfirmBody(m *Model) string {
 		if listBuf.Len() > 0 {
 			listBuf.WriteString("\n")
 		}
-		listBuf.WriteString(StyleDim.Render("unprivileged:"))
+		listBuf.WriteString(StyleDim.Render("without sudo:"))
 		listBuf.WriteString("\n")
 		writeSortedSourceLists(&listBuf, unprivPkgs, wrapW)
 	}
@@ -417,29 +385,8 @@ func batchConfirmBody(m *Model) string {
 
 	// --- Footer (always visible): password + Yes/No buttons ---
 	var footerBuf strings.Builder
-	if m.batchNeedsSudo() {
-		warnStyle := lipgloss.NewStyle().Foreground(ColorYellow)
-		footerBuf.WriteString(warnStyle.Render("requires elevated privileges"))
-		footerBuf.WriteString("\n\n")
-		footerBuf.WriteString(m.passwordInput.View())
-		footerBuf.WriteString("\n")
-	}
-	footerBuf.WriteString("\n")
-
-	yesStyle := lipgloss.NewStyle().Foreground(ColorGreen).Bold(true)
-	noStyle := lipgloss.NewStyle().Foreground(ColorRed).Bold(true)
-	switch m.batchFocus {
-	case 1:
-		yesStyle = yesStyle.Background(ColorGreen).Foreground(ColorBase)
-		noStyle = noStyle.Foreground(ColorSubtext)
-	case 2:
-		yesStyle = yesStyle.Foreground(ColorSubtext)
-		noStyle = noStyle.Background(ColorRed).Foreground(ColorBase)
-	default:
-		yesStyle = yesStyle.Foreground(ColorSubtext)
-		noStyle = noStyle.Foreground(ColorSubtext)
-	}
-	footerBuf.WriteString("    " + yesStyle.Render("  Yes  ") + "   " + noStyle.Render("  No  "))
+	footerBuf.WriteString(m.passwordField())
+	footerBuf.WriteString("\n" + m.confirmButtons())
 	footer := footerBuf.String()
 
 	// --- Compose with scroll ---

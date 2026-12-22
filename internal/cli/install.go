@@ -249,7 +249,7 @@ func findInstallCandidates(name string, filtered []manager.Manager) ([]candidate
 		go func(s manager.Searcher, from model.Source) {
 			defer wg.Done()
 			pkgs, err := s.Search(name)
-			ch <- res{from: from, pkgs: pkgs, err: realSearchError(err)}
+			ch <- res{from: from, pkgs: pkgs, err: manager.SearchError(err)}
 		}(s, m.Name())
 	}
 	go func() { wg.Wait(); close(ch) }()

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/neur0map/glazepkg/internal/manager"
@@ -72,151 +71,119 @@ func (m Model) renderSummary() string {
 	return out
 }
 
-// statusKeys implements bubbles/help.KeyMap. Short returns a flat slice that
-// the help component will auto-wrap to width; Full returns column groups
-// shown when the user toggles `?`.
-type statusKeys struct {
-	short []key.Binding
-	full  [][]key.Binding
-}
+// hint is one "key action" pair in the bar under a view.
+type hint struct{ key, action string }
 
-func (s statusKeys) ShortHelp() []key.Binding  { return s.short }
-func (s statusKeys) FullHelp() [][]key.Binding { return s.full }
-
-// contextKeys returns the keymap appropriate for the current view+modal state.
-func (m Model) contextKeys() statusKeys {
+// keyHints returns what can be pressed right now, the most useful first. Keys
+// the package or its manager can't act on are left out.
+func (m Model) keyHints() []hint {
 	switch m.view {
 	case viewList:
+		if m.filtering {
+			return []hint{{"enter", "keep"}, {"esc", "clear"}}
+		}
 		if m.multiSelect {
-			return statusKeys{
-				short: []key.Binding{
-					Keys.Space, Keys.Upgrade, Keys.Remove,
-					Keys.Filter, Keys.MultiSelect, Keys.Quit,
-				},
-				full: [][]key.Binding{
-					{Keys.Space, Keys.Upgrade, Keys.Remove},
-					{Keys.Filter, Keys.MultiSelect, Keys.Quit},
-				},
+			return []hint{
+				{"space", "mark"}, {"u", "upgrade marked"}, {"x", "remove marked"},
+				{"/", "search"}, {"esc", "done"},
 			}
 		}
-		short := []key.Binding{
-			Keys.Filter, Keys.Tab, Keys.SizeFilter,
-			Keys.Enter, Keys.Rescan, Keys.Snapshot,
-			Keys.MultiSelect, Keys.Install, Keys.Diff,
-			Keys.Export, Keys.Theme, Keys.Help, Keys.Quit,
+		return []hint{
+			{"/", "search"}, {"i", "install"}, {"enter", "details"}, {"u", "upgrade"},
+			{"x", "remove"}, {"tab", "manager"}, {"?", "help"}, {"q", "quit"},
+			{"m", "select"}, {"f", "size"}, {"U", "upgrade all"}, {"r", "rescan"},
+			{"s", "snapshot"}, {"d", "diff"}, {"e", "export"}, {"t", "theme"},
 		}
-		full := [][]key.Binding{
-			{Keys.Up, Keys.Down, Keys.PageUp, Keys.PageDown, Keys.Home, Keys.End},
-			{Keys.Filter, Keys.Tab, Keys.SizeFilter, Keys.Enter},
-			{Keys.Rescan, Keys.Snapshot, Keys.MultiSelect, Keys.Install},
-			{Keys.Diff, Keys.Export, Keys.Theme, Keys.Help, Keys.Quit},
-		}
-		return statusKeys{short: short, full: full}
 
 	case viewDetail:
 		if m.editingDesc {
-			return statusKeys{short: []key.Binding{saveKey(), Keys.Back}}
+			return []hint{{"enter", "save"}, {"esc", "cancel"}}
 		}
-		if m.modal == ModalPkgHelp {
-			return statusKeys{short: []key.Binding{scrollKey(), pageKey(), closeKey()}}
-		}
-		if m.modal == ModalDeps {
-			return statusKeys{short: []key.Binding{navigateKey(), closeKey()}}
-		}
-		var short []key.Binding
-		if mgr := manager.BySource(m.detailPkg.Source); mgr != nil {
+		var hints []hint
+		if mgr := manager.BySource(m.detailPkg.Source); mgr != nil && mgr.Available() {
 			if _, ok := mgr.(manager.Upgrader); ok {
-				short = append(short, Keys.Upgrade)
+				hints = append(hints, hint{"u", "upgrade"})
 			}
 			if _, ok := mgr.(manager.Remover); ok {
-				short = append(short, Keys.Remove)
+				hints = append(hints, hint{"x", "remove"})
 			}
 		}
-		short = append(short, editDescKey())
 		if len(m.detailPkg.DependsOn) > 0 || len(m.detailPkg.RequiredBy) > 0 {
-			short = append(short, Keys.Deps)
+			hints = append(hints, hint{"d", "dependencies"})
 		}
-		short = append(short, Keys.PkgHelp, Keys.Back, Keys.Quit)
-		return statusKeys{short: short, full: [][]key.Binding{short}}
+		if packageURL(m.detailPkg) != "" {
+			hints = append(hints, hint{"o", "open page"})
+		}
+		if manAvailable() {
+			hints = append(hints, hint{"m", "man"})
+		}
+		return append(hints, hint{"h", "usage"}, hint{"e", "edit description"}, hint{"esc", "back"})
 
 	case viewDiff:
-		return statusKeys{short: []key.Binding{Keys.Back, Keys.Quit}}
+		return []hint{{"↑/↓", "scroll"}, {"esc", "back"}}
 
 	case viewSearch:
 		if m.searchInput.Focused() {
-			return statusKeys{short: []key.Binding{searchSubmitKey(), Keys.Back}}
+			return []hint{{"enter", "search"}, {"esc", "back"}}
 		}
-		short := []key.Binding{
-			navigateKey(), expandKey(), Keys.Install, Keys.PreRelease, newSearchKey(), Keys.Back,
+		hints := []hint{{"i", "install"}}
+		if g, _ := m.searchRowAt(m.searchCursor); g >= 0 && len(m.searchResults[g].entries) > 1 {
+			hints = append(hints, hint{"enter", "other managers"})
 		}
-		return statusKeys{short: short, full: [][]key.Binding{short}}
+		return append(hints, hint{"/", "new search"}, hint{"esc", "back"})
 	}
-	return statusKeys{}
+	return nil
 }
 
-// renderStatusBar returns the bottom status line. If a transient status
-// message is set (operation in flight), it takes priority; otherwise the
-// context keybinds are rendered via bubbles/help.
-func (m Model) renderStatusBar() string {
-	if m.statusMsg != "" {
-		return StyleStatusBar.Render(m.statusMsg)
-	}
+// renderKeyBar draws the hints on as many lines as they need.
+func (m Model) renderKeyBar(width int) string {
+	keyStyle := lipgloss.NewStyle().Foreground(ColorCyan).Bold(true)
+	actionStyle := lipgloss.NewStyle().Foreground(ColorText)
 
-	hp := m.help
-	if m.width > 0 {
-		hp.Width = m.width - 2
-	}
-	bar := hp.View(m.contextKeys())
-
-	// Optional prefix badges (multi-select count, size filter, pre-release).
-	var prefix string
-	switch m.view {
-	case viewList:
+	line := ""
+	if m.view == viewList {
+		badge := lipgloss.NewStyle().Foreground(ColorYellow).Bold(true)
 		if m.multiSelect {
-			selectStyle := lipgloss.NewStyle().Foreground(ColorYellow).Bold(true)
-			prefix = selectStyle.Render(fmt.Sprintf("[%d selected]", m.selectionCount())) + "  "
+			line = badge.Render(fmt.Sprintf("[%d selected]", m.selectionCount()))
 		} else if m.sizeFilter > 0 {
-			filterStyle := lipgloss.NewStyle().Foreground(ColorYellow).Bold(true)
-			prefix = filterStyle.Render("["+sizeFilters[m.sizeFilter].Label+"]") + "  "
-		}
-	case viewSearch:
-		if m.showPreRelease {
-			preStyle := lipgloss.NewStyle().Foreground(ColorYellow).Bold(true)
-			prefix = preStyle.Render("[pre-release]") + "  "
+			line = badge.Render("[" + sizeFilters[m.sizeFilter].Label + "]")
 		}
 	}
-
-	return " " + prefix + bar
+	const gap = "   "
+	var lines []string
+	for _, h := range m.keyHints() {
+		text := keyStyle.Render(h.key) + " " + actionStyle.Render(h.action)
+		switch {
+		case line == "":
+			line = text
+		case lipgloss.Width(line)+len(gap)+lipgloss.Width(text) > width:
+			lines = append(lines, line)
+			line = text
+		default:
+			line += gap + text
+		}
+	}
+	return strings.Join(append(lines, line), "\n")
 }
 
-// Contextual bindings built on the fly. These reuse the existing Key structs
-// where possible but override the help text for the current context (e.g.
-// "enter" means "save" when editing, "expand" in search results, "search"
-// while typing, etc.).
-func saveKey() key.Binding {
-	return key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "save"))
+// centeredFooter is the message line and key bar of the detail and install
+// search views, which keep both under their panel.
+func (m Model) centeredFooter() string {
+	return lipgloss.PlaceHorizontal(m.width, lipgloss.Center, StyleStatusBar.Render(truncateToWidth(m.statusMsg, m.width-2))) + "\n" +
+		lipgloss.PlaceHorizontal(m.width, lipgloss.Center, m.renderKeyBar(m.width-4))
 }
-func searchSubmitKey() key.Binding {
-	return key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "search"))
+
+// renderFooter is the same for the other views. A message sits on the rule, so
+// the keys stay readable and nothing moves when it comes and goes.
+func (m Model) renderFooter() string {
+	width := footerWidth(m.width)
+	rule := StyleDim.Render(strings.Repeat("─", width))
+	if m.statusMsg != "" {
+		msg := " " + truncateToWidth(m.statusMsg, width-6) + " "
+		rule = StyleDim.Render("──") + StyleStatusBar.Render(msg) +
+			StyleDim.Render(strings.Repeat("─", max(width-2-lipgloss.Width(msg), 0)))
+	}
+	return "  " + rule + "\n  " + strings.ReplaceAll(m.renderKeyBar(width), "\n", "\n  ")
 }
-func expandKey() key.Binding {
-	return key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "expand"))
-}
-func newSearchKey() key.Binding {
-	return key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "new search"))
-}
-func navigateKey() key.Binding {
-	return key.NewBinding(key.WithKeys("j", "k"), key.WithHelp("j/k", "navigate"))
-}
-func scrollKey() key.Binding {
-	return key.NewBinding(key.WithKeys("j", "k"), key.WithHelp("j/k", "scroll"))
-}
-func pageKey() key.Binding {
-	return key.NewBinding(key.WithKeys("pgup", "pgdown"), key.WithHelp("pgdn/pgup", "page"))
-}
-func closeKey() key.Binding {
-	return key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "close"))
-}
-func editDescKey() key.Binding {
-	return key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "edit description"))
-}
+
+func footerWidth(term int) int { return max(min(term-4, 120), 20) }

@@ -12,6 +12,21 @@ follows Keep a Changelog.
   hold Shift (Option on macOS), or set `mouse = false` under `[appearance]`
   (#71).
 
+### Changed
+- The TUI uses the whole height of the terminal, sizes the name and version
+  columns to what they hold, and shows every key hint, on as many lines as they
+  need, most useful first. A message no longer covers the hints.
+- `u` and `x` act on the chosen package from the list, not only from its page.
+- The password is typed once and Enter confirms. gpk asks for it only when sudo
+  would, and typing it no longer moves the choices in the remove window. When
+  no password is needed a removal starts on No; `y` and `n` answer directly.
+- Marking (`m`) shows a marker on every row, and Esc ends it. Arrow keys move
+  the list while the search box is open. One Esc leaves the install search.
+- The theme window previews on the real screen, the diff scrolls, and the size
+  filter leaves out packages of unknown size and says how many.
+- The install search names managers that gave no answer, and shows which rows
+  under a name are already installed. The `p` key, which did nothing, is gone.
+
 ### Fixed
 - Borders and columns stay in line when a description is not plain English:
   long text was cut in the middle of a character. Tabs wrap between tabs, and

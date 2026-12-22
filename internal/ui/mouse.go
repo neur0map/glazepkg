@@ -67,6 +67,8 @@ func (m *Model) scrollBy(delta int) (tea.Model, tea.Cmd) {
 		m.scroll = m.calculateScroll()
 	case viewSearch:
 		m.searchCursor = max(min(m.searchCursor+delta, m.searchRowCount()-1), 0)
+	case viewDiff:
+		m.scrollDiff(delta)
 	}
 	return m, nil
 }
@@ -102,7 +104,8 @@ func (m *Model) clickView(x, y int) (tea.Model, tea.Cmd) {
 		}
 		if y < header {
 			for i, t := range m.tabs {
-				if within(line, stripAnsi(renderTab(t, false)), x) {
+				tab := stripAnsi(renderTab(t, false))
+				if within(line, tab, x) || within(line, tab, x-1) || within(line, tab, x+1) {
 					m.selectTab(i)
 					break
 				}
@@ -183,22 +186,25 @@ func (m *Model) clickModal(x, y int) (tea.Model, tea.Cmd) {
 
 	switch m.modal {
 	case ModalConfirmUpgrade, ModalConfirmRemove, ModalConfirmBatch:
+		if m.modal == ModalConfirmRemove && within(line, removeOnly, x) {
+			m.removeMode = 0
+		} else if m.modal == ModalConfirmRemove && within(line, removeWithDeps, x) {
+			m.removeMode = 1
+		}
 		const yes, no = "  Yes  ", "  No  "
 		if !strings.Contains(line, yes+"   "+no) {
 			return m, nil
 		}
-		focus := 0
+		focus := focusYes
 		switch {
 		case within(line, yes, x):
-			focus = 1
 		case within(line, no, x):
-			focus = 2
+			focus = focusNo
 		default:
 			return m, nil
 		}
 		m.passwordInput.Blur()
-		m.confirmFocus, m.batchFocus = focus, focus
-		m.removeFocus = focus + 1 // it has the mode selector first
+		m.confirmFocus = focus
 		return m.handleModalKey(enter)
 
 	case ModalExport:
@@ -265,16 +271,19 @@ func itemAt(line string, items []string) int {
 	return -1
 }
 
-// isKeyBar reports whether line is the row of key hints under the view.
+// isKeyBar reports whether line is one of the lines of key hints.
 func (m *Model) isKeyBar(line string) bool {
-	bar := ""
-	if m.view == viewDetail {
-		bar = detailKeybinds(m)
-	} else if m.statusMsg == "" { // a message takes the bar's place
-		bar = m.renderStatusBar()
+	line = strings.TrimSpace(line)
+	width := m.width - 4
+	if m.view == viewList || m.view == viewDiff {
+		width = footerWidth(m.width)
 	}
-	bar = strings.TrimSpace(stripAnsi(bar))
-	return bar != "" && strings.TrimSpace(line) == bar
+	for _, bar := range strings.Split(stripAnsi(m.renderKeyBar(width)), "\n") {
+		if bar != "" && line == strings.TrimSpace(bar) {
+			return true
+		}
+	}
+	return false
 }
 
 var keyHint = regexp.MustCompile(`(\S+) \S+(?: \S+)*`)

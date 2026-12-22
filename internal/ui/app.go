@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/help"
 	"github.com/charmbracelet/bubbles/progress"
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
@@ -234,6 +233,8 @@ type Model struct {
 	userNotes   map[string]string
 
 	// Diff
+	diffScroll  int
+	sizeUnknown int // packages the size filter left out
 	currentDiff model.Diff
 	diffSince   time.Time
 
@@ -245,7 +246,6 @@ type Model struct {
 	// Multi-select
 	multiSelect     bool
 	selections      map[string]bool
-	batchFocus      int // 0 = password, 1 = Yes, 2 = No
 	batchScroll     int // scroll offset into the package list inside batch confirm
 	pendingBatch    *batchConfirmState
 	batchLog        []batchProgressMsg
@@ -271,7 +271,8 @@ type Model struct {
 	pkgHelpIsMan     bool
 	opQueue          []queuedOp
 	queueCursor      int
-	confirmFocus     int // 0 = password (privileged only), 1 = Yes, 2 = No
+	confirmFocus     int  // focusPassword, focusYes or focusNo
+	askPassword      bool // the confirm window has a password field
 	pendingUpgrade   *upgradeRequest
 	passwordInput    textinput.Model
 	upgradeInFlight  bool
@@ -281,7 +282,6 @@ type Model struct {
 	upgradeNotifErr  bool
 
 	// Remove
-	removeFocus     int // 0 = mode, 1 = password, 2 = Yes, 3 = No
 	removeMode      int // 0 = package only, 1 = package + deps
 	pendingRemove   *removeRequest
 	removeInFlight  bool
@@ -297,7 +297,7 @@ type Model struct {
 	searchResults   []searchResultGroup
 	searchCursor    int
 	searchScroll    int
-	showPreRelease  bool
+	searchFailed    []string // managers that gave an error
 	installInFlight bool
 	installCancel   context.CancelFunc
 	installNotifMsg string
@@ -327,9 +327,6 @@ type Model struct {
 
 	// Spinner
 	spinner spinner.Model
-
-	// Help (footer keybinds rendered by bubbles/help).
-	help help.Model
 
 	// Scan progress — populated while a live scan is in flight. Reset to
 	// zero when the scan ends (cache hits skip the progress bar entirely).
@@ -388,16 +385,6 @@ func NewModel(version string) Model {
 
 	pr := newScanProgress()
 
-	hp := help.New()
-	hp.ShortSeparator = "  "
-	hp.FullSeparator = "   "
-	hp.Styles.ShortKey = lipgloss.NewStyle().Foreground(ColorCyan).Bold(true)
-	hp.Styles.ShortDesc = lipgloss.NewStyle().Foreground(ColorText)
-	hp.Styles.ShortSeparator = lipgloss.NewStyle().Foreground(ColorSubtext)
-	hp.Styles.FullKey = hp.Styles.ShortKey
-	hp.Styles.FullDesc = hp.Styles.ShortDesc
-	hp.Styles.FullSeparator = hp.Styles.ShortSeparator
-
 	return Model{
 		appConfig:     cfg,
 		spinner:       sp,
@@ -405,7 +392,6 @@ func NewModel(version string) Model {
 		filterInput:   ti,
 		descInput:     di,
 		passwordInput: pi,
-		help:          hp,
 		progress:      pr,
 		view:          viewList,
 		scanning:      true,
@@ -652,7 +638,6 @@ func (m *Model) upgradeDetailPackage() tea.Cmd {
 
 	cmd := upgradeCmdFor(mgr, upgrader, pkg.Name)
 	cmdStr := strings.Join(cmd.Args, " ")
-	needsSudo := len(cmd.Args) > 0 && cmd.Args[0] == "sudo"
 	req := &upgradeRequest{
 		pkg:        pkg,
 		cmd:        cmd,
@@ -662,15 +647,7 @@ func (m *Model) upgradeDetailPackage() tea.Cmd {
 	}
 
 	m.pendingUpgrade = req
-	m.passwordInput.SetValue("")
-	if needsSudo {
-		m.confirmFocus = 0 // password field
-		m.passwordInput.Focus()
-		return tea.Batch(m.openModal(ModalConfirmUpgrade), textinput.Blink)
-	}
-	m.confirmFocus = 1 // Yes button
-	m.passwordInput.Blur()
-	return m.openModal(ModalConfirmUpgrade)
+	return m.openConfirm(ModalConfirmUpgrade, usesSudo(cmd))
 }
 
 // activeTabSource returns the manager source of the active tab, or "" (ALL).
@@ -709,15 +686,7 @@ func (m *Model) systemUpdate() tea.Cmd {
 		opLabel:    "update",
 	}
 	m.pendingUpgrade = req
-	m.passwordInput.SetValue("")
-	if len(cmd.Args) > 0 && cmd.Args[0] == "sudo" {
-		m.confirmFocus = 0
-		m.passwordInput.Focus()
-		return tea.Batch(m.openModal(ModalConfirmUpgrade), textinput.Blink)
-	}
-	m.confirmFocus = 1
-	m.passwordInput.Blur()
-	return m.openModal(ModalConfirmUpgrade)
+	return m.openConfirm(ModalConfirmUpgrade, usesSudo(cmd))
 }
 
 func (m *Model) rescanManager(source model.Source) tea.Cmd {
@@ -771,29 +740,43 @@ func (m Model) calculateScroll() int {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	n, ok := next.(Model)
+	if !ok {
+		n = *next.(*Model)
+	}
+	n.fitTable()
+	return n, cmd
+}
+
+// fitTable gives the package table every row the rest of the screen leaves.
+// The rest changes with the width, the filter and running operations, so it is
+// measured, not added up.
+func (m *Model) fitTable() {
+	if m.view != viewList || m.width == 0 || m.scanning {
+		return
+	}
+	probe := *m
+	probe.modal = ModalNone
+	probe.tableHeight, probe.cursor, probe.scroll = 1, 0, 0
+	probe.filteredPkgs = make([]model.Package, 2) // two in one row, for the counter
+	h := max(m.height-(lipgloss.Height(probe.View())-1), minTableHeight)
+	if h == m.tableHeight {
+		return
+	}
+	m.tableHeight = h
+	m.topScrollOff = max(h/2-4, 0)
+	m.botScrollOff = min(h/2+4+h%2, h)
+	m.scroll = m.calculateScroll()
+}
+
+const minTableHeight = 3
+
+func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		// Package table. Height budget accounts for: header(2) + summary(1) +
-		// blank(1) + tabs(2) + panel chrome(4) + separator(1) + status(2) - 4?
-		m.tableHeight = m.height - 18
-		if m.tableHeight < 5 {
-			m.tableHeight = 5
-		}
-
-		tableCenter := m.tableHeight / 2
-		m.topScrollOff = tableCenter - 4
-		m.botScrollOff = tableCenter + 5
-		if m.tableHeight%2 == 0 {
-			m.botScrollOff -= 1
-		}
-
-		m.topScrollOff = max(m.topScrollOff, 0)
-		m.botScrollOff = min(m.botScrollOff, m.tableHeight)
-
-		m.scroll = m.calculateScroll()
-
 		return m, nil
 
 	case tea.KeyMsg:
@@ -959,9 +942,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		})
 		m.allPkgs = next
 		manager.SaveScanCache(m.allPkgs)
+		for _, p := range next {
+			if p.Key() == m.detailPkg.Key() { // the open page shows it too
+				m.detailPkg.Version, m.detailPkg.LatestVersion = p.Version, p.LatestVersion
+			}
+		}
 		m.tabs = buildTabs(m.allPkgs)
 		m.applyFilter()
-		m.statusMsg = fmt.Sprintf("refreshed %s packages", msg.source)
 		return m, nil
 
 	case scanStartMsg:
@@ -1121,6 +1108,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.currentDiff = msg.diff
 		m.diffSince = msg.since
+		m.diffScroll = 0
+		m.statusMsg = ""
 		m.view = viewDiff
 		return m, nil
 
@@ -1258,6 +1247,8 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.filtering = false
 			m.filterInput.Blur()
 			return m, nil
+		case "up", "down", "pgup", "pgdown":
+			return m.handleListKey(key)
 		default:
 			var cmd tea.Cmd
 			prev := m.filterInput.Value()
@@ -1294,9 +1285,10 @@ func (m *Model) handleListKey(key string) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Quit
 	case "esc":
-		if m.sizeFilter > 0 {
+		if m.multiSelect {
+			m.toggleMultiSelect()
+		} else if m.sizeFilter > 0 {
 			m.sizeFilter = 0
-			m.statusMsg = ""
 			m.applyFilter()
 		} else if m.filterInput.Value() != "" {
 			m.filterInput.SetValue("")
@@ -1374,10 +1366,8 @@ func (m *Model) handleListKey(key string) (tea.Model, tea.Cmd) {
 	case "f":
 		m.sizeFilter = (m.sizeFilter + 1) % len(sizeFilters)
 		m.applyFilter()
-		if m.sizeFilter == 0 {
-			m.statusMsg = ""
-		} else {
-			m.statusMsg = "filter: " + sizeFilters[m.sizeFilter].Label
+		if m.sizeUnknown > 0 {
+			m.statusMsg = fmt.Sprintf("%d more have no known size", m.sizeUnknown)
 		}
 	case "r":
 		m.scanning = true
@@ -1402,14 +1392,22 @@ func (m *Model) handleListKey(key string) (tea.Model, tea.Cmd) {
 		if m.multiSelect {
 			m.toggleSelection()
 		}
-	case "u":
-		if m.multiSelect && m.selectionCount() > 0 {
-			return m, m.batchUpgradeSelected()
-		}
-	case "x":
-		if m.multiSelect && m.selectionCount() > 0 {
+	case "u", "x":
+		if m.multiSelect {
+			if key == "u" {
+				return m, m.batchUpgradeSelected()
+			}
 			return m, m.batchRemoveSelected()
 		}
+		pkg, ok := m.selectedPackage()
+		if !ok {
+			return m, nil
+		}
+		m.detailPkg = pkg
+		if key == "u" {
+			return m, m.upgradeDetailPackage()
+		}
+		return m, m.removeDetailPackage()
 	case "U":
 		return m, m.systemUpdate()
 	case "Q":
@@ -1471,6 +1469,8 @@ func (m *Model) handleDetailKey(key string) (tea.Model, tea.Cmd) {
 			m.depsCursor = 0
 			return m, m.openModal(ModalDeps)
 		}
+	case "?":
+		return m, m.openModal(ModalHelp)
 	case "h":
 		m.statusMsg = "loading help..."
 		return m, fetchPkgHelp(m.detailPkg.Name)
@@ -1498,8 +1498,20 @@ func (m *Model) handleDetailKey(key string) (tea.Model, tea.Cmd) {
 
 func (m *Model) handleDiffKey(key string) (tea.Model, tea.Cmd) {
 	switch key {
-	case "esc", "q":
+	case "esc", "q", "d":
 		m.view = viewList
+	case "j", "down":
+		m.scrollDiff(1)
+	case "k", "up":
+		m.scrollDiff(-1)
+	case "pgdown", "ctrl+d":
+		m.scrollDiff(m.height / 2)
+	case "pgup", "ctrl+u":
+		m.scrollDiff(-m.height / 2)
+	case "g", "home":
+		m.diffScroll = 0
+	case "G", "end":
+		m.scrollDiff(len(m.diffLines()))
 	}
 	return m, nil
 }
@@ -1559,10 +1571,10 @@ func (m *Model) applyFilter() {
 		tabFiltered = append(tabFiltered, p)
 	}
 
-	// Apply size / update filter
+	m.sizeUnknown = 0
 	if m.sizeFilter > 0 {
 		sf := sizeFilters[m.sizeFilter]
-		var matched, unknown []model.Package
+		var matched []model.Package
 		for _, p := range tabFiltered {
 			if sf.MinBytes == -1 {
 				// Special "Has updates" filter
@@ -1572,7 +1584,7 @@ func (m *Model) applyFilter() {
 				continue
 			}
 			if p.SizeBytes == 0 {
-				unknown = append(unknown, p)
+				m.sizeUnknown++
 				continue
 			}
 			if sf.MinBytes > 0 && p.SizeBytes < sf.MinBytes {
@@ -1583,11 +1595,10 @@ func (m *Model) applyFilter() {
 			}
 			matched = append(matched, p)
 		}
-		// Sort matched by size descending, then append unknown-size packages
 		sort.Slice(matched, func(i, j int) bool {
 			return matched[i].SizeBytes > matched[j].SizeBytes
 		})
-		tabFiltered = append(matched, unknown...)
+		tabFiltered = matched
 	}
 
 	// Then apply ranked search (name prefix > name contains > description, with fuzzy fallback)
@@ -1614,81 +1625,67 @@ func (m Model) View() string {
 		return ""
 	}
 
-	var b strings.Builder
+	base := m
+	below := m.renderProgress()
+	if below != "" {
+		base.height -= lipgloss.Height(below)
+	}
 
-	// Title bar — detail and search views render their own title inside their
-	// render function so the title, panel, and keybinds stay grouped together
-	// as one centered block.
-	if m.view != viewDetail && m.view != viewSearch {
+	var b strings.Builder
+	switch m.view { // detail and search carry their own title and key bar
+	case viewList:
 		b.WriteString(m.renderHeader())
 		b.WriteString("\n")
-	}
-
-	switch m.view {
-	case viewList:
 		m.renderListView(&b)
 	case viewDetail:
-		b.WriteString(renderDetail(&m))
+		b.WriteString(renderDetail(&base))
 	case viewDiff:
-		b.WriteString(renderDiffView(m.currentDiff, m.diffSince))
+		b.WriteString(m.renderHeader())
+		b.WriteString("\n\n")
+		b.WriteString(base.renderDiff())
 	case viewSearch:
-		b.WriteString(m.renderSearchView())
+		b.WriteString(base.renderSearchView())
 	}
+	if below != "" {
+		b.WriteString("\n" + below)
+	}
+	if m.view == viewList || m.view == viewDiff {
+		b.WriteString("\n" + m.renderFooter())
+	}
+	return m.renderModal(b.String())
+}
 
-	// Batch progress log
+// renderProgress shows what is running or just finished, or "".
+func (m Model) renderProgress() string {
+	var lines []string
 	if len(m.batchLog) > 0 {
-		b.WriteString("\n")
 		maxShow := 4
 		if !m.upgradeInFlight {
 			maxShow = 8 // show more after completion
 		}
-		start := 0
-		if len(m.batchLog) > maxShow {
-			start = len(m.batchLog) - maxShow
-		}
-		for _, entry := range m.batchLog[start:] {
+		for _, entry := range m.batchLog[max(len(m.batchLog)-maxShow, 0):] {
 			icon := lipgloss.NewStyle().Foreground(ColorGreen).Render("  ✓ ")
+			line := StyleDim.Render(entry.name)
 			if entry.status == "failed" {
 				icon = lipgloss.NewStyle().Foreground(ColorRed).Render("  ✗ ")
+				if entry.err != "" {
+					line += StyleDim.Render(" — " + truncateToWidth(entry.err, 60))
+				}
 			}
-			nameStyle := StyleDim
-			line := icon + nameStyle.Render(entry.name)
-			if entry.status == "failed" && entry.err != "" {
-				errTrunc := truncateToWidth(entry.err, 60)
-				line += StyleDim.Render(" — " + errTrunc)
-			}
-			b.WriteString(line + "\n")
+			lines = append(lines, icon+line)
 		}
 	}
-
-	// Operation notifications (above the status bar)
 	if m.upgradeNotifMsg != "" {
 		opLabel := "UPGRADE"
 		if m.batchOpLabel != "" {
 			opLabel = strings.ToUpper(m.batchOpLabel)
 		}
-		b.WriteString("\n  " + renderOpNotification(m.upgradeNotifMsg, m.upgradeNotifErr, m.upgradeInFlight, opLabel, m.spinner.View()))
+		lines = append(lines, "  "+renderOpNotification(m.upgradeNotifMsg, m.upgradeNotifErr, m.upgradeInFlight, opLabel, m.spinner.View()))
 	}
 	if m.removeNotifMsg != "" {
-		b.WriteString("\n  " + renderOpNotification(m.removeNotifMsg, m.removeNotifErr, m.removeInFlight, "REMOVE", m.spinner.View()))
+		lines = append(lines, "  "+renderOpNotification(m.removeNotifMsg, m.removeNotifErr, m.removeInFlight, "REMOVE", m.spinner.View()))
 	}
-
-	// Status bar. Detail and search views own their own keybind bar (centered
-	// inside their render functions), so we skip the keybind help in those
-	// views to avoid duplicate hints — but still show m.statusMsg if one is
-	// set, otherwise transient messages (operation errors, progress) silently
-	// disappear while the user is looking at a package detail or search.
-	showKeybinds := m.view != viewDetail && m.view != viewSearch
-	if showKeybinds || m.statusMsg != "" {
-		b.WriteString("\n")
-		b.WriteString(StyleDim.Render("  " + strings.Repeat("─", min(m.width-4, 120))))
-		b.WriteString("\n")
-		b.WriteString(m.renderStatusBar())
-	}
-
-	content := b.String()
-
-	return m.renderModal(content)
+	return strings.Join(lines, "\n")
 }
 
 func (m Model) renderListView(b *strings.Builder) {
@@ -1760,7 +1757,11 @@ func (m Model) renderListView(b *strings.Builder) {
 	}
 
 	showSize := m.sizeFilter > 0 && sizeFilters[m.sizeFilter].MinBytes != -1
-	panelContent.WriteString(renderPackageTable(m.filteredPkgs, m.cursor, m.scroll, m.tableHeight, innerW+2, showSize, m.upgradingPkgName, m.removingPkgName, m.selections))
+	if len(m.filteredPkgs) == 0 {
+		panelContent.WriteString("\n" + StyleDim.Width(innerW).Align(lipgloss.Center).Render(m.emptyListText()) + "\n")
+	} else {
+		panelContent.WriteString(m.renderPackageTable(innerW, showSize))
+	}
 
 	// Loading indicators, inside the panel so they don't break the frame.
 	if m.loadingDescs {
@@ -1774,6 +1775,24 @@ func (m Model) renderListView(b *strings.Builder) {
 	}
 
 	b.WriteString(renderOuterPanel(panelContent.String(), outerMaxW, m.width))
+}
+
+// emptyListText says why the list is empty and which key helps.
+func (m Model) emptyListText() string {
+	query := strings.TrimSpace(m.filterInput.Value())
+	tab := ""
+	if m.activeTab > 0 && m.activeTab < len(m.tabs) {
+		tab = m.tabs[m.activeTab].Label
+	}
+	switch {
+	case query != "" && tab != "":
+		return fmt.Sprintf("Nothing in %s matches “%s”. tab goes to the next manager, i looks for new packages.", tab, query)
+	case query != "":
+		return fmt.Sprintf("Nothing installed matches “%s”. i looks for new packages.", query)
+	case m.sizeFilter > 0:
+		return "Nothing here. f goes to the next filter, esc shows everything."
+	}
+	return "No packages found. r scans again, i looks for something to install."
 }
 
 // renderOuterPanel wraps content in a rounded-border outer panel and
@@ -1897,7 +1916,7 @@ func (m *Model) executePendingUpgrade() tea.Cmd {
 		return nil
 	}
 	req := *m.pendingUpgrade
-	if len(req.cmd.Args) > 0 && req.cmd.Args[0] == "sudo" {
+	if usesSudo(req.cmd) {
 		req.password = m.passwordInput.Value()
 	}
 	m.pendingUpgrade = nil
@@ -1977,15 +1996,76 @@ func (m *Model) cancelQueuedOp(i int) {
 	}
 }
 
-func (m *Model) needsSudoPassword() bool {
-	return m.pendingUpgrade != nil && len(m.pendingUpgrade.cmd.Args) > 0 && m.pendingUpgrade.cmd.Args[0] == "sudo"
+// The stops of a confirm window, in tab order.
+const (
+	focusPassword = iota
+	focusYes
+	focusNo
+)
+
+const (
+	removeOnly     = "Remove package only"
+	removeWithDeps = "Remove package + orphaned deps"
+)
+
+// sudoAsks reports whether sudo would ask for a password now. It doesn't when
+// it was used a moment ago or needs none.
+var sudoAsks = func() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "sudo", "-n", "true").Run() != nil
+}
+
+func usesSudo(cmd *exec.Cmd) bool {
+	return cmd != nil && len(cmd.Args) > 0 && cmd.Args[0] == "sudo"
+}
+
+// openConfirm opens a confirm window with the password field focused when
+// there is one to fill in. Without one, a removal starts on No, so x and a
+// stray enter remove nothing.
+func (m *Model) openConfirm(t ModalType, sudo bool) tea.Cmd {
+	m.askPassword = sudo && sudoAsks()
+	m.passwordInput.SetValue("")
+	if m.askPassword {
+		m.confirmFocus = focusPassword
+		m.passwordInput.Focus()
+		return tea.Batch(m.openModal(t), textinput.Blink)
+	}
+	m.confirmFocus = focusYes
+	if t == ModalConfirmRemove || t == ModalConfirmBatch && m.pendingBatch.op == "remove" {
+		m.confirmFocus = focusNo
+	}
+	m.passwordInput.Blur()
+	return m.openModal(t)
 }
 
 func (m *Model) cancelUpgradeConfirm() {
+	if m.pendingUpgrade != nil {
+		m.statusMsg = m.pendingUpgrade.opLabel + " cancelled"
+	}
 	m.pendingUpgrade = nil
 	m.passwordInput.SetValue("")
 	m.passwordInput.Blur()
-	m.statusMsg = "upgrade cancelled"
+}
+
+// passwordField is the sudo password line of a confirm window, or "".
+func (m *Model) passwordField() string {
+	if !m.askPassword {
+		return ""
+	}
+	return "\n" + lipgloss.NewStyle().Foreground(ColorYellow).Render("your password, for sudo:") +
+		"\n" + m.passwordInput.View() + "\n"
+}
+
+// confirmButtons draws Yes and No with the focused one filled in.
+func (m *Model) confirmButtons() string {
+	style := func(focus int, c lipgloss.TerminalColor) lipgloss.Style {
+		if m.confirmFocus == focus {
+			return lipgloss.NewStyle().Bold(true).Background(c).Foreground(ColorBase)
+		}
+		return lipgloss.NewStyle().Bold(true).Foreground(ColorSubtext)
+	}
+	return "    " + style(focusYes, ColorGreen).Render("  Yes  ") + "   " + style(focusNo, ColorRed).Render("  No  ")
 }
 
 // upgradeConfirmBody renders the confirm-upgrade modal body: action summary,
@@ -2008,39 +2088,16 @@ func upgradeConfirmBody(m *Model) string {
 	b.WriteString(cmdStyle.Render(req.cmdStr))
 	b.WriteString("\n")
 
-	needsSudo := len(req.cmd.Args) > 0 && req.cmd.Args[0] == "sudo"
-	if req.privileged {
-		warnStyle := lipgloss.NewStyle().Foreground(ColorYellow)
-		if needsSudo {
-			b.WriteString("\n" + warnStyle.Render("requires elevated privileges"))
-			b.WriteString("\n\n")
-			b.WriteString(m.passwordInput.View())
-			b.WriteString("\n")
-		} else {
-			hint := "requires an elevated terminal"
-			if asksOnTerminal(req.pkg.Source, req.cmd) {
-				hint = "runs in this terminal and may ask for your password"
-			}
-			b.WriteString("\n" + warnStyle.Render(hint))
-			b.WriteString("\n")
+	b.WriteString(m.passwordField())
+	if req.privileged && !usesSudo(req.cmd) {
+		hint := "requires an elevated terminal"
+		if asksOnTerminal(req.pkg.Source, req.cmd) {
+			hint = "runs in this terminal and may ask for your password"
 		}
+		b.WriteString("\n" + lipgloss.NewStyle().Foreground(ColorYellow).Render(hint))
+		b.WriteString("\n")
 	}
-
-	b.WriteString("\n")
-	yesStyle := lipgloss.NewStyle().Foreground(ColorGreen).Bold(true)
-	noStyle := lipgloss.NewStyle().Foreground(ColorRed).Bold(true)
-	switch m.confirmFocus {
-	case 1:
-		yesStyle = yesStyle.Background(ColorGreen).Foreground(ColorBase)
-		noStyle = noStyle.Foreground(ColorSubtext)
-	case 2:
-		yesStyle = yesStyle.Foreground(ColorSubtext)
-		noStyle = noStyle.Background(ColorRed).Foreground(ColorBase)
-	default:
-		yesStyle = yesStyle.Foreground(ColorSubtext)
-		noStyle = noStyle.Foreground(ColorSubtext)
-	}
-	b.WriteString("    " + yesStyle.Render("  Yes  ") + "   " + noStyle.Render("  No  "))
+	b.WriteString("\n" + m.confirmButtons())
 	return b.String()
 }
 
@@ -2143,24 +2200,7 @@ func (m *Model) removeDetailPackage() tea.Cmd {
 
 	m.pendingRemove = req
 	m.removeMode = 0
-	m.passwordInput.SetValue("")
-
-	needsSudo := len(cmd.Args) > 0 && cmd.Args[0] == "sudo"
-	hasDeep := req.deepCmd != nil
-
-	if hasDeep {
-		m.removeFocus = 0
-		m.passwordInput.Blur()
-		return m.openModal(ModalConfirmRemove)
-	}
-	if needsSudo {
-		m.removeFocus = 1
-		m.passwordInput.Focus()
-		return tea.Batch(m.openModal(ModalConfirmRemove), textinput.Blink)
-	}
-	m.removeFocus = 2
-	m.passwordInput.Blur()
-	return m.openModal(ModalConfirmRemove)
+	return m.openConfirm(ModalConfirmRemove, usesSudo(cmd))
 }
 
 func (m *Model) executeRemove() tea.Cmd {
@@ -2175,7 +2215,7 @@ func (m *Model) executeRemove() tea.Cmd {
 		req.cmdStr = req.deepCmdStr
 	}
 
-	if len(req.cmd.Args) > 0 && req.cmd.Args[0] == "sudo" {
+	if usesSudo(req.cmd) {
 		req.password = m.passwordInput.Value()
 	}
 
@@ -2230,14 +2270,10 @@ func (m *Model) cancelRemoveConfirm() {
 	m.statusMsg = "remove cancelled"
 }
 
-func (m *Model) removeNeedsSudo() bool {
-	return m.pendingRemove != nil && len(m.pendingRemove.cmd.Args) > 0 && m.pendingRemove.cmd.Args[0] == "sudo"
-}
-
 // removeConfirmBody renders the confirm-remove modal body: optional
 // DeepRemover mode selector, orphaned-deps preview + conflicts, command
 // preview, optional password field, and Yes/No buttons with focus highlight
-// driven by m.removeFocus / m.removeMode.
+// driven by m.confirmFocus / m.removeMode.
 func removeConfirmBody(m *Model) string {
 	req := m.pendingRemove
 	if req == nil {
@@ -2259,14 +2295,12 @@ func removeConfirmBody(m *Model) string {
 	// Mode selector (DeepRemover only)
 	if req.deepCmd != nil {
 		b.WriteString("\n")
-		b.WriteString(StyleDim.Render("mode:"))
-		b.WriteString("\n")
 
 		modeStyle0 := StyleNormal
 		modeStyle1 := StyleNormal
-		if m.removeFocus == 0 && m.removeMode == 0 {
+		if m.removeMode == 0 {
 			modeStyle0 = lipgloss.NewStyle().Foreground(ColorCyan).Bold(true)
-		} else if m.removeFocus == 0 && m.removeMode == 1 {
+		} else {
 			modeStyle1 = lipgloss.NewStyle().Foreground(ColorCyan).Bold(true)
 		}
 
@@ -2278,9 +2312,9 @@ func removeConfirmBody(m *Model) string {
 			prefix1 = "› "
 		}
 
-		b.WriteString(modeStyle0.Render(prefix0 + "Remove package only"))
+		b.WriteString(modeStyle0.Render(prefix0 + removeOnly))
 		b.WriteString("\n")
-		b.WriteString(modeStyle1.Render(prefix1 + "Remove package + orphaned deps"))
+		b.WriteString(modeStyle1.Render(prefix1 + removeWithDeps))
 		b.WriteString("\n")
 
 		// Show orphaned deps when deep remove selected
@@ -2328,40 +2362,12 @@ func removeConfirmBody(m *Model) string {
 	b.WriteString(cmdStyle.Render(cmdStr))
 	b.WriteString("\n")
 
-	needsSudo := len(req.cmd.Args) > 0 && req.cmd.Args[0] == "sudo"
-
-	if req.privileged {
-		warnStyle := lipgloss.NewStyle().Foreground(ColorYellow)
-		if needsSudo {
-			b.WriteString("\n" + warnStyle.Render("requires elevated privileges"))
-			b.WriteString("\n\n")
-			b.WriteString(m.passwordInput.View())
-			b.WriteString("\n")
-		} else {
-			b.WriteString("\n" + warnStyle.Render("requires an elevated terminal"))
-			b.WriteString("\n")
-		}
+	b.WriteString(m.passwordField())
+	if req.privileged && !usesSudo(req.cmd) {
+		b.WriteString("\n" + lipgloss.NewStyle().Foreground(ColorYellow).Render("requires an elevated terminal"))
+		b.WriteString("\n")
 	}
-
-	b.WriteString("\n")
-
-	yesStyle := lipgloss.NewStyle().Foreground(ColorGreen).Bold(true)
-	noStyle := lipgloss.NewStyle().Foreground(ColorRed).Bold(true)
-
-	switch m.removeFocus {
-	case 2:
-		yesStyle = yesStyle.Background(ColorGreen).Foreground(ColorBase)
-		noStyle = noStyle.Foreground(ColorSubtext)
-	case 3:
-		yesStyle = yesStyle.Foreground(ColorSubtext)
-		noStyle = noStyle.Background(ColorRed).Foreground(ColorBase)
-	default:
-		yesStyle = yesStyle.Foreground(ColorSubtext)
-		noStyle = noStyle.Foreground(ColorSubtext)
-	}
-
-	b.WriteString("    " + yesStyle.Render("  Yes  ") + "   " + noStyle.Render("  No  "))
-
+	b.WriteString("\n" + m.confirmButtons())
 	return b.String()
 }
 

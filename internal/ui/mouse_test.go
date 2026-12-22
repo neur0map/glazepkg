@@ -136,12 +136,12 @@ func TestMouseYesStillNeedsPassword(t *testing.T) {
 	m := listModel(t, 80, 40, 10)
 	cmd := exec.Command("sudo", "-S", "true")
 	m.pendingRemove = &removeRequest{pkg: m.allPkgs[0], cmd: cmd, cmdStr: "true", privileged: true}
-	m.removeFocus = 1
-	m.openModal(ModalConfirmRemove)
+	sudoWants(t, true)
+	m.openConfirm(ModalConfirmRemove, true)
 	m.modalAnim = 1
 	clickOn(t, m, "Yes")
-	if m.removeInFlight || m.removeFocus != 1 {
-		t.Fatalf("in flight %v, focus %d", m.removeInFlight, m.removeFocus)
+	if m.removeInFlight || m.confirmFocus != focusPassword {
+		t.Fatalf("in flight %v, focus %d", m.removeInFlight, m.confirmFocus)
 	}
 }
 

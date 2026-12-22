@@ -37,6 +37,7 @@ func (m *Model) executeSearch() tea.Cmd {
 	m.searchScroll = 0
 	m.searchInput.Blur()
 	m.searchPending = 0
+	m.searchFailed = nil
 
 	mgrs := manager.Enabled()
 	var cmds []tea.Cmd
@@ -66,7 +67,11 @@ func (m *Model) executeSearch() tea.Cmd {
 
 func (m *Model) handleSearchResult(msg searchResultMsg) {
 	m.searchPending--
-	if msg.err == nil && len(msg.pkgs) > 0 {
+	if manager.SearchError(msg.err) != nil {
+		m.searchFailed = append(m.searchFailed, string(msg.source))
+		m.statusMsg = "no answer from " + strings.Join(m.searchFailed, ", ")
+	}
+	if len(msg.pkgs) > 0 {
 		m.mergeSearchResults(msg.pkgs)
 	}
 	if m.searchPending <= 0 {
@@ -123,11 +128,6 @@ func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.searchInput.Focused() {
 		switch key {
 		case "esc":
-			if m.searchInput.Value() != "" {
-				m.searchInput.SetValue("")
-				m.searchResults = nil
-				return m, nil
-			}
 			m.view = viewList
 			m.searchInput.Blur()
 			return m, nil
@@ -142,10 +142,11 @@ func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	rows := m.searchRowCount()
 	switch key {
-	case "esc", "/":
+	case "/":
 		m.searchInput.Focus()
+		m.searchInput.CursorEnd()
 		return m, textinput.Blink
-	case "q":
+	case "esc", "q":
 		m.view = viewList
 		m.searchInput.Blur()
 		return m, nil
@@ -167,8 +168,6 @@ func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.toggleOrSelectSearch()
 	case "left", "h":
 		m.collapseSearchGroup()
-	case "p":
-		m.showPreRelease = !m.showPreRelease
 	case "i":
 		return m, m.installFromSearch()
 	}
@@ -269,8 +268,6 @@ func (m *Model) installFromSearch() tea.Cmd {
 		return nil
 	}
 	cmdStr := strings.Join(cmd.Args, " ")
-	needsSudo := len(cmd.Args) > 0 && cmd.Args[0] == "sudo"
-
 	m.pendingUpgrade = &upgradeRequest{
 		pkg:        pkg,
 		cmd:        cmd,
@@ -278,15 +275,7 @@ func (m *Model) installFromSearch() tea.Cmd {
 		privileged: isPrivilegedSource(pkg.Source),
 		opLabel:    "install",
 	}
-	m.passwordInput.SetValue("")
-	if needsSudo {
-		m.confirmFocus = 0
-		m.passwordInput.Focus()
-		return tea.Batch(m.openModal(ModalConfirmUpgrade), textinput.Blink)
-	}
-	m.confirmFocus = 1
-	m.passwordInput.Blur()
-	return m.openModal(ModalConfirmUpgrade)
+	return m.openConfirm(ModalConfirmUpgrade, usesSudo(cmd))
 }
 
 // searchWindow returns the first visible result row and how many fit.
@@ -304,14 +293,14 @@ func keepVisible(scroll, cursor, height int) int {
 func (m Model) renderSearchView() string {
 	w := m.width
 
-	// Match detail.go's outer-panel sizing: border(2) + padding(4) = 6 cols of
+	// As wide as the list; its border(2) + padding(4) are 6 cols of
 	// chrome, so the inner content area is outerMaxW - 6.
 	outerMaxW := w - 6
 	if outerMaxW < 40 {
 		outerMaxW = 40
 	}
-	if outerMaxW > 92 {
-		outerMaxW = 92
+	if outerMaxW > 120 {
+		outerMaxW = 120
 	}
 	usable := outerMaxW - 6
 
@@ -331,21 +320,22 @@ func (m Model) renderSearchView() string {
 	if len(m.searchResults) == 0 {
 		if !m.searchActive && !m.searchInput.Focused() {
 			body.WriteString("\n")
-			body.WriteString(StyleDim.Render("no results found"))
+			body.WriteString(StyleDim.Render(fmt.Sprintf("no manager here has “%s”", strings.TrimSpace(m.searchInput.Value()))))
 		}
 		return m.composeSearchBlock(m.wrapSearchPanel(body.String(), usable))
 	}
 
 	body.WriteString("\n")
 
-	colName := usable * 25 / 100
-	colVer := usable * 12 / 100
+	colName, colVer := columnWidths(usable,
+		func(i int) string { return m.searchResults[i].name },
+		func(i int) string { return m.searchResults[i].entries[0].Version }, len(m.searchResults))
 	colBadge := badgeWidth + 2
 	colDesc := usable - colName - colVer - colBadge
 
 	header := padCell(StyleTableHeader.Render("PACKAGE"), colName) +
 		padCell(StyleTableHeader.Render("VERSION"), colVer) +
-		padCell(StyleTableHeader.Render("SOURCE"), colBadge) +
+		padCell(StyleTableHeader.Render("MANAGER"), colBadge) +
 		StyleTableHeader.Render("DESCRIPTION")
 	body.WriteString(header)
 	body.WriteString("\n")
@@ -359,96 +349,42 @@ func (m Model) renderSearchView() string {
 
 	start, listHeight := m.searchWindow()
 
+	drawRow := func(marker, name string, p model.Package, chosen bool) {
+		nameStyle, rest, last := StyleNormal, StyleDim, p.Description
+		if installed[p.Name+":"+string(p.Source)] {
+			nameStyle, last = StyleDim, "✓ installed"
+		}
+		if chosen {
+			nameStyle, rest = StyleSelected, StyleSelected
+		}
+		body.WriteString(padCell(nameStyle.Render(marker+truncate(name, colName-1-lipgloss.Width(marker))), colName) +
+			padCell(rest.Render(truncate(p.Version, colVer-2)), colVer) +
+			padCell(renderFixedBadge(p.Source), colBadge) +
+			rest.Render(truncate(last, colDesc)) + "\n")
+	}
 	row := 0
+	visible := func() bool { row++; return row > start && row <= start+listHeight }
 	for _, g := range m.searchResults {
-		if row >= start+listHeight {
-			break
+		marker := "  "
+		switch {
+		case g.expanded:
+			marker = "▾ "
+		case len(g.entries) > 1:
+			marker = "▸ "
 		}
-
-		if row >= start {
-			best := g.entries[0]
-			name := truncate(g.name, colName-4)
-			ver := truncate(best.Version, colVer-2)
-			badge := renderFixedBadge(best.Source)
-			desc := truncate(best.Description, colDesc-1)
-			isInst := installed[best.Name+":"+string(best.Source)]
-
-			expandIcon := "▸"
-			if g.expanded {
-				expandIcon = "▾"
-			}
-			if len(g.entries) <= 1 {
-				expandIcon = " "
-			}
-
-			if row == m.searchCursor {
-				line := padCell(StyleSelected.Render(expandIcon+" "+name), colName) +
-					padCell(StyleSelected.Render(ver), colVer) +
-					padCell(badge, colBadge)
-				if isInst {
-					line += StyleDim.Render("✓ installed")
-				} else {
-					line += StyleSelected.Render(desc)
-				}
-				body.WriteString(line)
-			} else {
-				nameStyle := StyleNormal
-				if isInst {
-					nameStyle = StyleDim
-				}
-				line := padCell(nameStyle.Render(expandIcon+" "+name), colName) +
-					padCell(StyleDim.Render(ver), colVer) +
-					padCell(badge, colBadge)
-				if isInst {
-					line += StyleDim.Render("✓ installed")
-				} else {
-					line += StyleDim.Render(desc)
-				}
-				body.WriteString(line)
-			}
-			body.WriteString("\n")
+		if visible() {
+			drawRow(marker, g.name, g.entries[0], row-1 == m.searchCursor)
 		}
-		row++
-
-		if g.expanded {
-			for ei, entry := range g.entries {
-				if row >= start+listHeight {
-					break
-				}
-				if row >= start {
-					prefix := "├─"
-					if ei == len(g.entries)-1 {
-						prefix = "└─"
-					}
-					ver := truncate(entry.Version, colVer-2)
-					badge := renderFixedBadge(entry.Source)
-					desc := truncate(entry.Description, colDesc-1)
-					isInst := installed[entry.Name+":"+string(entry.Source)]
-
-					if row == m.searchCursor {
-						line := padCell(StyleSelected.Render("  "+prefix), colName) +
-							padCell(StyleSelected.Render(ver), colVer) +
-							padCell(badge, colBadge)
-						if isInst {
-							line += StyleDim.Render("✓ installed")
-						} else {
-							line += StyleSelected.Render(desc)
-						}
-						body.WriteString(line)
-					} else {
-						line := padCell(StyleDim.Render("  "+prefix), colName) +
-							padCell(StyleDim.Render(ver), colVer) +
-							padCell(badge, colBadge)
-						if isInst {
-							line += StyleDim.Render("✓ installed")
-						} else {
-							line += StyleDim.Render(desc)
-						}
-						body.WriteString(line)
-					}
-					body.WriteString("\n")
-				}
-				row++
+		if !g.expanded {
+			continue
+		}
+		for i, entry := range g.entries {
+			marker = "  ├─ "
+			if i == len(g.entries)-1 {
+				marker = "  └─ "
+			}
+			if visible() {
+				drawRow(marker, entry.Name, entry, row-1 == m.searchCursor)
 			}
 		}
 	}
@@ -510,9 +446,7 @@ func (m Model) composeSearchBlock(content string) string {
 	}
 	title = lipgloss.PlaceHorizontal(w, lipgloss.Center, title)
 
-	keybinds := lipgloss.PlaceHorizontal(w, lipgloss.Center, strings.TrimLeft(m.renderStatusBar(), " "))
-
-	block := lipgloss.JoinVertical(lipgloss.Left, title, "", content, "", keybinds)
+	block := lipgloss.JoinVertical(lipgloss.Left, title, "", content, m.centeredFooter())
 	topFill := (h - lipgloss.Height(block)) / 2
 	if topFill < 0 {
 		topFill = 0

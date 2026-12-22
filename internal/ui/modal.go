@@ -3,9 +3,9 @@ package ui
 import (
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/neur0map/glazepkg/internal/config"
 )
@@ -79,7 +79,7 @@ func ModalFrame(opts ModalFrameOpts) string {
 		leftFill := (inner - titleW) / 2
 		rightFill := inner - titleW - leftFill
 		b.WriteString(border.Render(strings.Repeat("─", leftFill)))
-		b.WriteString(border.Render(title))
+		b.WriteString(lipgloss.NewStyle().Foreground(ColorBlue).Bold(true).Render(title))
 		b.WriteString(border.Render(strings.Repeat("─", rightFill)))
 	} else {
 		b.WriteString(border.Render(strings.Repeat("─", inner)))
@@ -148,77 +148,41 @@ func stripAnsi(s string) string {
 	return b.String()
 }
 
-// sliceVisible returns the substring of s between visible (post-ANSI-strip)
-// rune positions [from, to). Rune-aware so Unicode doesn't get cut mid-rune.
-func sliceVisible(s string, from, to int) string {
-	if to <= from {
-		return ""
-	}
-	runes := []rune(stripAnsi(s))
-	if from >= len(runes) {
-		return ""
-	}
-	if to > len(runes) {
-		to = len(runes)
-	}
-	return string(runes[from:to])
-}
-
 // Overlay composites top over base: base is flat-dimmed, top is centered.
 func Overlay(base, top string, width, height int) string {
-	baseLines := strings.Split(base, "\n")
-	for len(baseLines) < height {
-		baseLines = append(baseLines, "")
-	}
-	baseLines = baseLines[:height]
-
 	dim := lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
-	for i, line := range baseLines {
-		plain := stripAnsi(line)
-		if w := lipgloss.Width(plain); w < width {
-			plain += strings.Repeat(" ", width-w)
+	return overlay(base, top, width, height, func(line string) string { return dim.Render(stripAnsi(line)) })
+}
+
+func overlay(base, top string, width, height int, behind func(string) string) string {
+	lines := strings.Split(base, "\n")
+	if len(lines) > height {
+		lines = lines[len(lines)-height:] // as Bubble Tea shows a tall frame
+	}
+	for len(lines) < height {
+		lines = append(lines, "")
+	}
+	for i, line := range lines {
+		if pad := width - lipgloss.Width(line); pad > 0 {
+			line += strings.Repeat(" ", pad)
 		}
-		baseLines[i] = dim.Render(plain)
+		lines[i] = behind(line)
 	}
 
 	topLines := strings.Split(top, "\n")
-	topH := len(topLines)
-	topW := 0
-	for _, line := range topLines {
-		if w := lipgloss.Width(line); w > topW {
-			topW = w
-		}
-	}
-
-	startY := (height - topH) / 2
-	startX := (width - topW) / 2
-	if startX < 0 {
-		startX = 0
-	}
-	if startY < 0 {
-		startY = 0
-	}
-
+	startX := max((width-lipgloss.Width(top))/2, 0)
+	startY := max((height-len(topLines))/2, 0)
 	for i, topLine := range topLines {
 		row := startY + i
-		if row >= len(baseLines) {
+		if row >= len(lines) {
 			break
 		}
-		// Clamp topLine to available width so oversized modals don't break the terminal.
-		clippedTop := topLine
-		if lipgloss.Width(topLine) > width {
-			clippedTop = sliceVisible(topLine, 0, width)
-		}
-		endX := startX + lipgloss.Width(clippedTop)
-		if endX > width {
-			endX = width
-		}
-		left := sliceVisible(baseLines[row], 0, startX)
-		right := sliceVisible(baseLines[row], endX, width)
-		baseLines[row] = dim.Render(left) + clippedTop + dim.Render(right)
+		// Cut to the width so an oversized modal doesn't break the terminal.
+		topLine = ansi.Truncate(topLine, width, "")
+		endX := startX + lipgloss.Width(topLine)
+		lines[row] = ansi.Cut(lines[row], 0, startX) + topLine + ansi.Cut(lines[row], endX, width)
 	}
-
-	return strings.Join(baseLines, "\n")
+	return strings.Join(lines, "\n")
 }
 
 // clipModalByAnim returns a vertically-clipped view of box, revealing
@@ -278,9 +242,7 @@ func (m *Model) resetTransientModalState() {
 	m.depsScroll = 0
 	m.pkgHelpScroll = 0
 	m.exportCursor = 0
-	m.confirmFocus = 0
-	m.removeFocus = 0
-	m.batchFocus = 0
+	m.confirmFocus = focusPassword
 	m.batchScroll = 0
 	m.queueCursor = 0
 	m.passwordInput.SetValue("")
@@ -318,6 +280,9 @@ func (m *Model) renderModal(base string) string {
 		return base
 	}
 	clipped := clipModalByAnim(m.modalBox(), m.modalAnim)
+	if m.modal == ModalTheme { // the colours behind it are the preview
+		return overlay(base, clipped, m.width, m.height, func(line string) string { return line })
+	}
 	return Overlay(base, clipped, m.width, m.height)
 }
 
@@ -532,65 +497,48 @@ func renderThemeModalBody(m *Model) ModalFrameOpts {
 	}
 }
 
-func handleUpgradeConfirmModalKey(m *Model, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+// handleConfirmKey runs the password, Yes and No stops every confirm window has.
+func (m *Model) handleConfirmKey(msg tea.KeyMsg, run func() tea.Cmd, cancel func()) (tea.Model, tea.Cmd) {
 	key := normalizeHotkey(msg.String())
-	hasPwField := m.needsSudoPassword()
-
-	// Password field focused: textinput absorbs most keys, but we own tab/enter/esc.
-	if hasPwField && m.confirmFocus == 0 {
-		switch key {
-		case "esc":
-			m.cancelUpgradeConfirm()
-			return m, m.closeModal()
-		case "tab":
-			m.confirmFocus = 1
-			m.passwordInput.Blur()
-			return m, nil
-		case "enter":
-			if m.passwordInput.Value() != "" {
-				m.confirmFocus = 1
-				m.passwordInput.Blur()
-			}
-			return m, nil
-		default:
-			var cmd tea.Cmd
-			m.passwordInput, cmd = m.passwordInput.Update(msg)
-			return m, cmd
+	typing := m.askPassword && m.confirmFocus == focusPassword
+	focus := func(f int) (tea.Model, tea.Cmd) {
+		m.confirmFocus = f
+		if f == focusPassword {
+			return m, m.passwordInput.Focus()
 		}
+		m.passwordInput.Blur()
+		return m, nil
 	}
 
-	switch key {
-	case "enter":
-		if m.confirmFocus == 1 { // Yes
-			if hasPwField && m.passwordInput.Value() == "" {
-				m.confirmFocus = 0
-				m.passwordInput.Focus()
-				return m, textinput.Blink
-			}
-			return m, tea.Batch(m.closeModal(), m.executePendingUpgrade())
-		}
-		// Yes not focused → treat as No/cancel
-		m.cancelUpgradeConfirm()
+	switch {
+	case key == "esc", key == "enter" && m.confirmFocus == focusNo, !typing && key == "n":
+		cancel()
 		return m, m.closeModal()
-	case "esc":
-		m.cancelUpgradeConfirm()
-		return m, m.closeModal()
-	case "tab", "right", "l":
-		if m.confirmFocus == 1 {
-			m.confirmFocus = 2
-		} else {
-			m.confirmFocus = 1
+	case key == "enter", !typing && key == "y":
+		if m.askPassword && m.passwordInput.Value() == "" {
+			return focus(focusPassword)
 		}
-	case "shift+tab", "left", "h":
-		if m.confirmFocus == 2 {
-			m.confirmFocus = 1
-		} else if hasPwField {
-			m.confirmFocus = 0
-			m.passwordInput.Focus()
-			return m, textinput.Blink
+		return m, tea.Batch(m.closeModal(), run())
+	case key == "tab", !typing && (key == "right" || key == "l"):
+		if m.confirmFocus == focusYes {
+			return focus(focusNo)
 		}
+		return focus(focusYes)
+	case key == "shift+tab", !typing && (key == "left" || key == "h"):
+		if m.confirmFocus == focusYes && m.askPassword {
+			return focus(focusPassword)
+		}
+		return focus(focusYes)
+	case typing:
+		var cmd tea.Cmd
+		m.passwordInput, cmd = m.passwordInput.Update(msg)
+		return m, cmd
 	}
 	return m, nil
+}
+
+func handleUpgradeConfirmModalKey(m *Model, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	return m.handleConfirmKey(msg, m.executePendingUpgrade, m.cancelUpgradeConfirm)
 }
 func renderUpgradeConfirmModalBody(m *Model) ModalFrameOpts {
 	title := "CONFIRM UPGRADE"
@@ -600,179 +548,51 @@ func renderUpgradeConfirmModalBody(m *Model) ModalFrameOpts {
 	return ModalFrameOpts{
 		Title:  title,
 		Body:   upgradeConfirmBody(m),
-		Footer: "tab cycle · enter confirm · esc cancel",
+		Footer: "tab next · enter confirm · esc cancel",
 	}
 }
 
 func handleRemoveConfirmModalKey(m *Model, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	key := normalizeHotkey(msg.String())
-	hasDeep := m.pendingRemove != nil && m.pendingRemove.deepCmd != nil
-	hasPw := m.removeNeedsSudo()
-
-	// Zone 0: Mode selector (only when hasDeep)
-	if hasDeep && m.removeFocus == 0 {
-		switch key {
-		case "esc":
-			m.cancelRemoveConfirm()
-			return m, m.closeModal()
-		case "j", "down":
-			if m.removeMode == 0 {
-				m.removeMode = 1
-			}
-		case "k", "up":
-			if m.removeMode == 1 {
-				m.removeMode = 0
-			}
-		case "tab", "enter":
-			if hasPw {
-				m.removeFocus = 1
-				m.passwordInput.Focus()
-				return m, textinput.Blink
-			}
-			m.removeFocus = 2
-		}
-		return m, nil
-	}
-
-	// Zone 1: Password field (textinput absorbs most keys)
-	if hasPw && m.removeFocus == 1 {
-		switch key {
-		case "esc":
-			m.cancelRemoveConfirm()
-			return m, m.closeModal()
-		case "tab":
-			m.removeFocus = 2
-			m.passwordInput.Blur()
+	if m.pendingRemove != nil && m.pendingRemove.deepCmd != nil {
+		switch msg.String() { // no letters: they belong to the password
+		case "up":
+			m.removeMode = 0
 			return m, nil
-		case "enter":
-			if m.passwordInput.Value() != "" {
-				m.removeFocus = 2
-				m.passwordInput.Blur()
-			}
+		case "down":
+			m.removeMode = 1
 			return m, nil
-		default:
-			var cmd tea.Cmd
-			m.passwordInput, cmd = m.passwordInput.Update(msg)
-			return m, cmd
 		}
 	}
-
-	// Zones 2/3: Yes / No buttons
-	switch key {
-	case "enter":
-		if m.removeFocus == 2 { // Yes
-			if hasPw && m.passwordInput.Value() == "" {
-				m.removeFocus = 1
-				m.passwordInput.Focus()
-				return m, textinput.Blink
-			}
-			return m, tea.Batch(m.closeModal(), m.executeRemove())
-		}
-		// No focused
-		m.cancelRemoveConfirm()
-		return m, m.closeModal()
-	case "esc":
-		m.cancelRemoveConfirm()
-		return m, m.closeModal()
-	case "tab", "right", "l":
-		if m.removeFocus == 2 {
-			m.removeFocus = 3
-		} else {
-			m.removeFocus = 2
-		}
-	case "shift+tab", "left", "h":
-		if m.removeFocus == 3 {
-			m.removeFocus = 2
-		} else if hasPw {
-			m.removeFocus = 1
-			m.passwordInput.Focus()
-			return m, textinput.Blink
-		} else if hasDeep {
-			m.removeFocus = 0
-		}
-	}
-	return m, nil
+	return m.handleConfirmKey(msg, m.executeRemove, m.cancelRemoveConfirm)
 }
 func renderRemoveConfirmModalBody(m *Model) ModalFrameOpts {
+	footer := "tab next · enter confirm · esc cancel"
+	if m.pendingRemove != nil && m.pendingRemove.deepCmd != nil {
+		footer = "↑↓ what to remove · " + footer
+	}
 	return ModalFrameOpts{
 		Title:  "CONFIRM REMOVE",
 		Body:   removeConfirmBody(m),
-		Footer: "tab cycle · enter confirm · esc cancel",
+		Footer: footer,
 	}
 }
 
 func handleBatchConfirmModalKey(m *Model, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	key := normalizeHotkey(msg.String())
-	hasPw := m.batchNeedsSudo()
-
-	// Password field focused
-	if hasPw && m.batchFocus == 0 {
-		switch key {
-		case "esc":
-			m.cancelBatchConfirm()
-			return m, m.closeModal()
-		case "tab":
-			m.batchFocus = 1
-			m.passwordInput.Blur()
-			return m, nil
-		case "enter":
-			if m.passwordInput.Value() != "" {
-				m.batchFocus = 1
-				m.passwordInput.Blur()
-			}
-			return m, nil
-		default:
-			var cmd tea.Cmd
-			m.passwordInput, cmd = m.passwordInput.Update(msg)
-			return m, cmd
-		}
-	}
-
-	// Yes/No buttons
-	switch key {
-	case "enter":
-		if m.batchFocus == 1 { // Yes
-			if hasPw && m.passwordInput.Value() == "" {
-				m.batchFocus = 0
-				m.passwordInput.Focus()
-				return m, textinput.Blink
-			}
-			return m, tea.Batch(m.closeModal(), m.executeBatch())
-		}
-		m.cancelBatchConfirm()
-		return m, m.closeModal()
-	case "esc":
-		m.cancelBatchConfirm()
-		return m, m.closeModal()
-	case "tab", "right", "l":
-		if m.batchFocus == 1 {
-			m.batchFocus = 2
-		} else {
-			m.batchFocus = 1
-		}
-	case "shift+tab", "left", "h":
-		if m.batchFocus == 2 {
-			m.batchFocus = 1
-		} else if hasPw {
-			m.batchFocus = 0
-			m.passwordInput.Focus()
-			return m, textinput.Blink
-		}
-	case "up", "k":
-		if m.batchScroll > 0 {
-			m.batchScroll--
-		}
-	case "down", "j":
+	switch msg.String() {
+	case "up":
+		m.batchScroll = max(m.batchScroll-1, 0)
+		return m, nil
+	case "down":
 		m.batchScroll++ // clamped during render by sliceScrollable
+		return m, nil
 	case "pgup":
-		m.batchScroll -= 5
-		if m.batchScroll < 0 {
-			m.batchScroll = 0
-		}
+		m.batchScroll = max(m.batchScroll-5, 0)
+		return m, nil
 	case "pgdown":
 		m.batchScroll += 5
+		return m, nil
 	}
-	return m, nil
+	return m.handleConfirmKey(msg, m.executeBatch, m.cancelBatchConfirm)
 }
 func renderBatchConfirmModalBody(m *Model) ModalFrameOpts {
 	title := "CONFIRM BATCH"
@@ -782,7 +602,7 @@ func renderBatchConfirmModalBody(m *Model) ModalFrameOpts {
 	return ModalFrameOpts{
 		Title:  title,
 		Body:   batchConfirmBody(m),
-		Footer: "tab cycle · ↑↓ scroll · enter confirm · esc cancel",
+		Footer: "tab next · ↑↓ scroll · enter confirm · esc cancel",
 	}
 }
 

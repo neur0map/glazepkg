@@ -7,7 +7,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/neur0map/glazepkg/internal/manager"
 	"github.com/neur0map/glazepkg/internal/model"
 )
 
@@ -118,11 +117,10 @@ func renderDetail(m *Model) string {
 		title += "  " + StyleUpdateBanner.Render(m.updateBanner)
 	}
 	title = lipgloss.PlaceHorizontal(w, lipgloss.Center, title)
-	keybinds := lipgloss.PlaceHorizontal(w, lipgloss.Center, detailKeybinds(m))
 
 	// Stack title + panel + keybinds into one block with a 1-row gap around
 	// the panel, then vertically center the block inside the terminal.
-	block := lipgloss.JoinVertical(lipgloss.Left, title, "", content, "", keybinds)
+	block := lipgloss.JoinVertical(lipgloss.Left, title, "", content, m.centeredFooter())
 	blockHeight := lipgloss.Height(block)
 	topFill := (h - blockHeight) / 2
 	if topFill < 0 {
@@ -230,68 +228,6 @@ func depsInlineBody(items []string, label string, accent lipgloss.TerminalColor,
 		body += "\n" + StyleDim.Render(fmt.Sprintf("…and %d more", len(items)-maxVisible))
 	}
 	return title + "\n" + body
-}
-
-// detailKeybinds returns the bottom keybind hint bar used in the detail view.
-// Adapts to editingDesc / modal state so it replaces the status-bar hints
-// entirely for viewDetail.
-func detailKeybinds(m *Model) string {
-	keyStyle := lipgloss.NewStyle().Foreground(ColorCyan).Bold(true)
-	descStyle := lipgloss.NewStyle().Foreground(ColorText)
-
-	var pairs []struct{ key, desc string }
-	switch {
-	case m.editingDesc:
-		pairs = []struct{ key, desc string }{
-			{"enter", "save"}, {"esc", "cancel"},
-		}
-	case m.modal == ModalPkgHelp:
-		pairs = []struct{ key, desc string }{
-			{"j/k", "scroll"}, {"pgdn/pgup", "page"}, {"esc", "close"},
-		}
-	case m.modal == ModalDeps:
-		pairs = []struct{ key, desc string }{{"j/k", "navigate"}}
-		if _, ok := m.findPackageByName(m.selectedDepName()); ok {
-			pairs = append(pairs, struct{ key, desc string }{"enter", "open"})
-		}
-		pairs = append(pairs, struct{ key, desc string }{"esc", "close"})
-	default:
-		// Mirror the capability checks the key handler uses, so we don't
-		// advertise keys that the current package can't actually act on:
-		// hide u/x when the manager lacks the interface OR is currently
-		// unavailable (the handler would otherwise bail out with a
-		// "not available" status message), and hide d when there is no
-		// dependency data to show.
-		if mgr := manager.BySource(m.detailPkg.Source); mgr != nil && mgr.Available() {
-			if _, ok := mgr.(manager.Upgrader); ok {
-				pairs = append(pairs, struct{ key, desc string }{"u", "upgrade"})
-			}
-			if _, ok := mgr.(manager.Remover); ok {
-				pairs = append(pairs, struct{ key, desc string }{"x", "remove"})
-			}
-		}
-		pairs = append(pairs, struct{ key, desc string }{"e", "edit"})
-		if len(m.detailPkg.DependsOn) > 0 || len(m.detailPkg.RequiredBy) > 0 {
-			pairs = append(pairs, struct{ key, desc string }{"d", "deps"})
-		}
-		if packageURL(m.detailPkg) != "" {
-			pairs = append(pairs, struct{ key, desc string }{"o", "open url"})
-		}
-		if manAvailable() {
-			pairs = append(pairs, struct{ key, desc string }{"m", "man"})
-		}
-		pairs = append(pairs,
-			struct{ key, desc string }{"h", "help"},
-			struct{ key, desc string }{"esc", "back"},
-			struct{ key, desc string }{"q", "quit"},
-		)
-	}
-
-	var parts []string
-	for _, p := range pairs {
-		parts = append(parts, keyStyle.Render(p.key)+descStyle.Render(" "+p.desc))
-	}
-	return strings.Join(parts, "   ")
 }
 
 // truncateToWidth clips a plain string (no ANSI) to n columns, appending an

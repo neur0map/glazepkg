@@ -8,6 +8,27 @@ import (
 	"github.com/neur0map/glazepkg/internal/model"
 )
 
+// diffLines is the whole diff; renderDiff shows the part that fits.
+func (m Model) diffLines() []string {
+	return strings.Split(strings.TrimRight(renderDiffView(m.currentDiff, m.diffSince), "\n"), "\n")
+}
+
+// diffHeight leaves out the title above the diff and the footer below it.
+func (m Model) diffHeight() int { return max(m.height-6, 5) }
+
+func (m Model) renderDiff() string {
+	lines, hint := sliceScrollable(m.diffLines(), m.diffScroll, m.diffHeight())
+	if hint != "" {
+		lines = append(lines[:len(lines):len(lines)], StyleDim.Render("  "+hint))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) scrollDiff(delta int) {
+	last := max(len(m.diffLines())-(m.diffHeight()-1), 0) // the hint takes a line
+	m.diffScroll = max(min(m.diffScroll+delta, last), 0)
+}
+
 func renderDiffView(diff model.Diff, since time.Time) string {
 	var b strings.Builder
 
@@ -24,6 +45,10 @@ func renderDiffView(diff model.Diff, since time.Time) string {
 		return b.String()
 	}
 
+	b.WriteString(StyleNormal.Render(fmt.Sprintf("  +%d added    %d upgraded    %d removed",
+		len(diff.Added), len(diff.Upgraded), len(diff.Removed))))
+	b.WriteString("\n\n")
+
 	for _, p := range diff.Added {
 		b.WriteString(StyleAdded.Render(fmt.Sprintf("  + %-30s %-15s %s", p.Name, p.Version, p.Source)))
 		b.WriteString("\n")
@@ -38,12 +63,6 @@ func renderDiffView(diff model.Diff, since time.Time) string {
 		b.WriteString(StyleRemoved.Render(fmt.Sprintf("  - %-30s %-15s %s", p.Name, p.Version, p.Source)))
 		b.WriteString("\n")
 	}
-
-	b.WriteString("\n")
-	summary := fmt.Sprintf("  +%d added    %d upgraded    %d removed",
-		len(diff.Added), len(diff.Upgraded), len(diff.Removed))
-	b.WriteString(StyleNormal.Render(summary))
-	b.WriteString("\n")
 
 	return b.String()
 }
