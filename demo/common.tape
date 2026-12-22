@@ -1,0 +1,9 @@
+Set Shell bash
+Set FontSize 17
+Set Width 1200
+Set Height 660
+Set Padding 16
+Set Framerate 12
+Set PlaybackSpeed 1.0
+Set TypingSpeed 70ms
+Set Theme "TokyoNight"

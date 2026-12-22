@@ -13,6 +13,8 @@ follows Keep a Changelog.
   (#71).
 
 ### Changed
+- gpk calls itself what it is: one front end for the package managers you already
+  use. The README shows each main feature with its own short recording (#70).
 - The TUI uses the whole height of the terminal, sizes the name and version
   columns to what they hold, and shows every key hint, on as many lines as they
   need, most useful first. A message no longer covers the hints.

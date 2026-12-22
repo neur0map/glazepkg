@@ -110,11 +110,11 @@ func printHelp() {
 		return dim + s + reset
 	}
 
-	fmt.Printf("%s · %s\n", bold+"gpk"+reset, muted("eye-candy package viewer"))
+	fmt.Printf("%s · %s\n", bold+"gpk"+reset, muted("one front end for the package managers you already use"))
 	fmt.Println()
 
 	fmt.Println(section("USAGE"))
-	fmt.Printf("  %s %s\n", cmd("gpk", 24), "Launch the TUI")
+	fmt.Printf("  %s %s\n", cmd("gpk", 24), "Open the full-screen view of what is installed")
 	fmt.Printf("  %s %s\n", cmd("gpk <pkg>", 24), "Search and install, the way yay does")
 	fmt.Printf("  %s %s\n", cmd("gpk <subcommand> ...", 24), "Run a headless command")
 	fmt.Printf("  %s %s\n", cmd("gpk update", 24), "Self-update to latest release")
@@ -187,10 +187,10 @@ func printHelp() {
 	fmt.Printf("  %s %s\n", cmd("g/G", 18), "Jump to top/bottom")
 	fmt.Printf("  %s %s\n", cmd("Ctrl+d/u", 18), "Half page down/up")
 	fmt.Printf("  %s %s\n", cmd("Tab/Shift+Tab", 18), "Cycle manager tabs")
-	fmt.Printf("  %s %s\n", cmd("/", 18), "Fuzzy search")
+	fmt.Printf("  %s %s\n", cmd("/", 18), "Search what is installed")
 	fmt.Printf("  %s %s\n", cmd("Enter", 18), "Package details")
-	fmt.Printf("  %s %s\n", cmd("u / x (detail)", 18), "Upgrade / remove the focused package")
-	fmt.Printf("  %s %s\n", cmd("i", 18), "Search + install across managers")
+	fmt.Printf("  %s %s\n", cmd("u / x", 18), "Upgrade / remove the package")
+	fmt.Printf("  %s %s\n", cmd("i", 18), "Search for something new and install it")
 	fmt.Printf("  %s %s\n", cmd("s / d", 18), "Save snapshot / diff against last")
 	fmt.Printf("  %s %s\n", cmd("e", 18), "Export packages")
 	fmt.Printf("  %s %s\n", cmd("r", 18), "Rescan all managers")

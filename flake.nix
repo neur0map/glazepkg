@@ -1,5 +1,5 @@
 {
-  description = "gpk - one package viewer for every package manager";
+  description = "gpk - one front end for the package managers you already use";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

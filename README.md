@@ -2,9 +2,9 @@
 
 # GlazePKG (`gpk`)
 
-**One command for every package manager you have.**
+**One front end for the package managers you already use.**
 
-`gpk` is `yay` for your whole machine — install, search, upgrade, and roll back across **46 package managers** (plus the apps you installed by hand) with one familiar syntax. Plus a gorgeous TUI to see it all. Zero config, one binary, macOS · Linux · Windows.
+Search, install, upgrade and roll back across **46 package managers**, plus the apps you installed by hand, with one set of commands or a full-screen view. `gpk` replaces none of them: it runs `pacman`, `brew`, `apt` or `npm` for you and shows the exact command first. One binary, no setup, macOS · Linux · Windows.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/neur0map/glazepkg/ci.yml?style=for-the-badge)](https://github.com/neur0map/glazepkg/actions/workflows/ci.yml)
 [![Go](https://img.shields.io/github/go-mod/go-version/neur0map/glazepkg?style=for-the-badge&color=00ADD8)](https://go.dev/)
@@ -13,7 +13,7 @@
 [![Downloads](https://img.shields.io/github/downloads/neur0map/glazepkg/total?style=for-the-badge&color=orange)](https://github.com/neur0map/glazepkg/releases)
 [![Stars](https://img.shields.io/github/stars/neur0map/glazepkg?style=for-the-badge&color=yellow)](https://github.com/neur0map/glazepkg/stargazers)
 
-![demo](demo.gif?v=2026-05-10)
+![Browse everything installed, filter it, open a package, try a theme](demo/browse.gif)
 
 </div>
 
@@ -21,24 +21,54 @@
 
 ## One syntax, every manager
 
-You already juggle `brew`, `pip`, `cargo`, `npm`, `apt`, `pacman`, the AUR — each with its own flags, its own search, its own "what's even installed?". Move to a new machine and you relearn all of it.
+You already juggle `brew`, `pip`, `cargo`, `npm`, `apt`, `pacman`, the AUR, each with its own flags, its own search, its own "what's even installed?". Move to a new machine and you relearn all of it.
 
-`gpk` gives you one. The pacman/yay muscle memory you already have, pointed at all 43:
+`gpk` gives you one. If you know yay, you know gpk: the same short flags, for all 46.
 
 ```bash
-gpk ffmpeg          # search every manager, pick a source, install — like yay
+gpk ffmpeg          # search every manager, pick a source, install
 gpk -S ripgrep      # install (gpk finds whether it's in pacman, brew, cargo…)
 gpk -Syu            # update everything, everywhere, in one go
 gpk -R nodejs       # remove
 ```
 
-Not sure which manager has it? gpk searches them all and shows you — name, version, description. Typo it? It suggests the fix. Want the dashboard instead? Just run `gpk`.
+### Find and install
+
+> *One search. Every place it could be.*
+
+Name something and gpk asks all your managers at once. What your system ships comes first, look-alike names from npm or PyPI after it, each with its version and description. Pick a number, read the command, go. A typo gets a suggestion.
+
+![Search for bottom in every manager and install it from pacman](demo/install.gif)
+
+### Keep it all current
+
+> *Two managers, two commands, one yes.*
+
+`gpk outdated` lists what is behind, wherever it came from. `gpk upgrade` takes a few names or everything, and shows the plan before it runs. `gpk hold` keeps a package where it is.
+
+![List the updates and upgrade ruff from uv and prettier from npm together](demo/upgrade.gif)
+
+### Take it back
+
+> *Removed the wrong thing? Say undo.*
+
+gpk remembers what it did, from the commands and from the full-screen view. `gpk history` shows it, `gpk undo` reverses the last step.
+
+![Remove htop, look at the history and bring it back](demo/undo.gif)
+
+### Clean up in one pass
+
+> *Mark, mark, done.*
+
+Bare `gpk` opens the full-screen view. Press `m` to mark packages from any manager, then `u` to upgrade or `x` to remove them together. Keys or mouse, whichever is closer.
+
+![Mark two packages in the full-screen view and remove them together](demo/mark.gif)
 
 ## What you get
 
 | | |
 |---|---|
-| **`yay` for all 46** | pacman/yay short flags (`-S -Ss -Si -Syu -R -Q`) and plain words, across every manager |
+| **Flags you know** | pacman/yay short flags (`-S -Ss -Si -Syu -R -Q`) and plain words, across every manager |
 | **Find it anywhere** | one search across all managers in parallel — versions, descriptions, "did you mean" on typos |
 | **Eye candy** | themed `::`/`✓`/`✗` runs and a true-color TUI worth screenshotting |
 | **Versions, handled** | pin `pkg@1.2.3`, pick interactively, `downgrade` to roll back, compared across formats |
@@ -146,7 +176,7 @@ gpk version      Show current version
 gpk --help       Show keybind reference
 ```
 
-Just run `gpk` — navigate with `j`/`k`, switch managers with `Tab`, search with `/`, press `s` to snapshot, `d` to diff, `e` to export. Press `?` for the full keybind reference.
+Just run `gpk`: move with the arrows or `j`/`k`, switch managers with `Tab`, search with `/`, install something new with `i`, press `s` to snapshot, `d` to see what changed since. The keys are listed at the bottom, and `?` explains them all.
 
 The mouse works too: scroll with the wheel, click a tab, a row or a key hint, and click a row again to open it.
 
@@ -336,11 +366,11 @@ still runs and exits; nothing stays resident.
 | `Ctrl+d` / `Ctrl+u` | Half-page down / up |
 | `PgDn` / `PgUp` | Page down / up |
 | `Tab` / `Shift+Tab` | Cycle manager tabs |
-| `f` | Cycle size filter |
+| `f` | Cycle the size and updates filter |
 | `/` | Fuzzy search |
 | `Enter` | Package details |
-| `u` (detail) | Upgrade package |
-| `x` (detail) | Remove package |
+| `u` | Upgrade the package |
+| `x` | Remove the package |
 | `d` (detail) | View dependencies |
 | `Enter` (deps screen) | Open the selected dependency's details |
 | `h` (detail) | Package help/usage |
@@ -348,8 +378,8 @@ still runs and exits; nothing stays resident.
 | `o` (detail) | Open package page in browser |
 | `e` (detail) | Edit description |
 | `i` | Search + install packages |
-| `m` | Toggle multi-select mode |
-| `Space` (multi-select) | Toggle package selection |
+| `m` | Mark several packages, `Esc` to stop |
+| `Space` (marking) | Mark the package |
 | `s` | Save snapshot |
 | `d` | Diff against last snapshot |
 | `e` | Export (JSON or text) |
@@ -364,21 +394,21 @@ still runs and exits; nothing stays resident.
 <details>
 <summary><strong>Package Operations</strong></summary>
 
-### Upgrade (`u` in detail view)
+### Upgrade (`u`)
 
-Open a package with `Enter`, then press `u`. A confirmation modal shows the exact command. Privileged managers (apt, pacman, dnf, snap, apk, xbps) include a password field for sudo. The upgrade runs in the background while you keep using the TUI.
+Press `u` on a package, in the list or on its page. A window shows the exact command. When sudo needs your password (apt, pacman, dnf, snap, apk, xbps) it has a field for it; `Enter` confirms. The upgrade runs in the background while you keep using the TUI.
 
-### Remove (`x` in detail view)
+### Remove (`x`)
 
-Open a package with `Enter`, then press `x`. Managers that support it (apt, pacman, dnf, xbps) offer two modes: remove package only, or remove package with orphaned dependencies. If the package is required by other packages, a warning is shown before proceeding.
+Press `x` on a package. Managers that support it (apt, pacman, dnf, xbps) offer two ways, chosen with the up and down keys: the package only, or with the dependencies nothing else needs. If the package is required by other packages, a warning is shown before proceeding.
 
 ### Search + Install (`i`)
 
-Press `i` from the package list to open the search view. Type a query and results stream in from all installed managers in parallel. Results are deduplicated by name — expand a row to see all available sources and versions. Press `i` on a result to install it. Already-installed packages are marked.
+Press `i` from the package list to open the search view. Type a query and results stream in from all installed managers in parallel. Results are grouped by name, your system's manager first; `Enter` on a row shows the other managers that have it. Press `i` on a result to install it. Already-installed packages are marked.
 
 ### Multi-Select (`m`)
 
-Press `m` to enter selection mode. Use `Space` to toggle packages, navigate and search normally — selections persist across tabs and searches. Press `u` to upgrade all selected or `x` to remove all selected. The confirmation modal groups operations by privilege level so you only enter your password once.
+Press `m` to start marking and `Space` to mark. Move, search and change tabs as usual; the marks stay. Press `u` to upgrade or `x` to remove all of them. The window lists what needs sudo and what doesn't, and asks for your password once.
 
 All operations work on macOS, Linux, and Windows. Each manager maps to its correct native command automatically.
 

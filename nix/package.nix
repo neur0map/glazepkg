@@ -34,7 +34,7 @@ buildGoModule {
   doCheck = false;
 
   meta = {
-    description = "One package viewer for every package manager";
+    description = "One front end for the package managers you already use";
     homepage = "https://github.com/neur0map/glazepkg";
     license = lib.licenses.gpl3Only;
     mainProgram = "gpk";
