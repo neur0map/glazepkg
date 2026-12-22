@@ -33,6 +33,10 @@ follows Keep a Changelog.
   under a name are already installed. The `p` key, which did nothing, is gone.
 
 ### Fixed
+- Removing a hand-installed app no longer deletes a folder it shares with others,
+  such as `~/.local/opt`, npm's global `node_modules` or uv's Pythons. A folder
+  goes only when it carries the app's name.
+- A pacman or brew search that finds nothing is no longer called a failure.
 - Borders and columns stay in line when a description is not plain English:
   long text was cut in the middle of a character. Tabs wrap between tabs, and
   rows fit on terminals narrower than 74 columns (#70).
