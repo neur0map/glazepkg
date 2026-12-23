@@ -191,3 +191,49 @@ func TestUpgradeYesUsesNonInteractive(t *testing.T) {
 		t.Errorf("expected interactive variant NOT to be called, but got %q", capturedInteractive)
 	}
 }
+
+// staleScanVersion reports the version the scan cache still holds for name,
+// or "" when the cache is gone or doesn't list it.
+func staleScanVersion(name string, src model.Source) string {
+	for _, p := range manager.LoadScanCache() {
+		if p.Name == name && p.Source == src {
+			return p.Version
+		}
+	}
+	return ""
+}
+
+// An upgrade changes the installed version, so the scan cache must not keep
+// serving the old one: gpk list would show it, and a later downgrade would
+// record it as the version to restore.
+func TestUpgradeDoesNotLeaveStaleVersionInScanCache(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	manager.SaveScanCache([]model.Package{fakePackage("foo", "1.0", model.SourcePacman)})
+	mgrs := []manager.Manager{&fakeManager{
+		name: model.SourcePacman, available: true,
+		upgradeCmdFn: func(name string) *exec.Cmd { return exec.Command("/bin/true", "upgrade", name) },
+	}}
+	var out, errOut bytes.Buffer
+	code := Dispatch([]string{"upgrade", "foo", "--manager", "pacman", "--yes", "--quiet"}, mgrs, "test", &out, &errOut, nil)
+	if code != ExitOK {
+		t.Fatalf("exit %d, stderr=%q", code, errOut.String())
+	}
+	if v := staleScanVersion("foo", model.SourcePacman); v != "" {
+		t.Errorf("scan cache still lists foo at %q after it was upgraded", v)
+	}
+}
+
+func TestUpgradeEventsDoNotLeaveStaleVersionInScanCache(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("GPK_PRIVILEGE", "")
+	manager.SaveScanCache([]model.Package{fakePackage("foo", "1.0-1", model.SourcePacman)})
+	mgrs := eventFakeMgrs(func(verb, name string) string { return "exit 0" })
+	var out, errOut bytes.Buffer
+	code := Dispatch([]string{"upgrade", "foo", "-m", "pacman", "--yes", "--events"}, mgrs, "test", &out, &errOut, nil)
+	if code != ExitOK {
+		t.Fatalf("exit %d, stderr=%q", code, errOut.String())
+	}
+	if v := staleScanVersion("foo", model.SourcePacman); v != "" {
+		t.Errorf("scan cache still lists foo at %q after it was upgraded", v)
+	}
+}
