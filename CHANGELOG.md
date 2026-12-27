@@ -33,6 +33,8 @@ follows Keep a Changelog.
   under a name are already installed. The `p` key, which did nothing, is gone.
 
 ### Fixed
+- `yay -S gpk-bin` failed its checksum when an older download was still in the
+  folder. The download now has the version in its name (#80).
 - Removing a hand-installed app no longer deletes a folder it shares with others,
   such as `~/.local/opt`, npm's global `node_modules` or uv's Pythons. A folder
   goes only when it carries the app's name.
