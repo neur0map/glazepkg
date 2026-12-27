@@ -143,7 +143,7 @@ func runUpgrade(args []string, mgrs []manager.Manager, version string, stdout, s
 				plan: eventPlanStep{Manager: string(p.mgr.Name()), Name: p.pkg.Name},
 				cmd:  upgradeCmdFor(p.mgr, p.pkg.Name, *yesFlag),
 				after: func() {
-					invalidateAfterWrite(p.mgr, []model.Package{p.pkg}, nil)
+					invalidateAfterVersionChange([]model.Package{p.pkg})
 					_ = snapshot.AppendHistory(snapshot.HistoryItem{
 						Group: grp, Time: time.Now(), Op: snapshot.OpUpgrade,
 						Source: p.mgr.Name(), Name: p.pkg.Name,
@@ -192,7 +192,7 @@ func runUpgrade(args []string, mgrs []manager.Manager, version string, stdout, s
 				st.dim("· "+string(p.mgr.Name())+" "+exitReason(err)+" after "+humanDuration(took)+" — its output is above"))
 			return ExitErr
 		}
-		invalidateAfterWrite(p.mgr, []model.Package{p.pkg}, nil)
+		invalidateAfterVersionChange([]model.Package{p.pkg})
 		_ = snapshot.AppendHistory(snapshot.HistoryItem{
 			Group: grp, Time: time.Now(), Op: snapshot.OpUpgrade,
 			Source: p.mgr.Name(), Name: p.pkg.Name,

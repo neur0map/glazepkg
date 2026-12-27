@@ -138,3 +138,16 @@ func invalidateAfterWrite(mgr manager.Manager, added, removed []model.Package) {
 	}
 	cache.Invalidate(keys)
 }
+
+// invalidateAfterVersionChange is invalidateAfterWrite for an upgrade or a
+// downgrade: the packages stay installed but at a version gpk can't know, so
+// the scan cache is dropped rather than left serving the old one, and their
+// update-cache entries are invalidated.
+func invalidateAfterVersionChange(pkgs []model.Package) {
+	manager.DeleteScanCache()
+	keys := make([]string, 0, len(pkgs))
+	for _, p := range pkgs {
+		keys = append(keys, p.Key())
+	}
+	manager.NewUpdateCache().Invalidate(keys)
+}

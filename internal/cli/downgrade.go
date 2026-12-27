@@ -113,7 +113,7 @@ func runDowngrade(args []string, mgrs []manager.Manager, version string, stdout,
 			st.dim("· "+string(mgr.Name())+" "+exitReason(err)+" after "+humanDuration(took)+" — its output is above"))
 		return ExitErr
 	}
-	invalidateAfterWrite(mgr, []model.Package{{Name: name, Source: mgr.Name()}}, nil)
+	invalidateAfterVersionChange([]model.Package{{Name: name, Source: mgr.Name()}})
 	_ = snapshot.AppendHistory(snapshot.HistoryItem{
 		Group: nextGroup(), Time: time.Now(), Op: snapshot.OpDowngrade,
 		Source: mgr.Name(), Name: name, Version: ver, PrevVersion: curVer,
